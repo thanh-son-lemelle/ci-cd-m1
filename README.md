@@ -43,6 +43,59 @@ Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` 
     npm ci
     npm run dev
 
+### Validation du backend
+
+**PR et début de DEV** — Depuis `backend/`, après `npm ci`, lancer les contrôles
+rapides, dont les tests unitaires et HTTP simulés, sans PostgreSQL.
+
+    npm run format:check
+    npm run lint
+    npm run security:audit
+    npm run build
+    npm run test:cov -- --ci --runInBand
+
+L’audit renvoie un code d’échec dès qu’une vulnérabilité élevée ou critique
+est détectée. La couverture minimale est de 80 % pour les lignes, les branches,
+les fonctions et les instructions.
+
+**Tests avec PostgreSQL 17** — Les suites appliquent les migrations et modifient
+des données. La CI prévue utilise deux bases temporaires distinctes.
+
+| Étape prévue | Suite Jest | Base temporaire |
+|---|---|---|
+| Après les vérifications de DEV, avant le déploiement automatique en RE7, puis à nouveau sur tag | Intégration | `veille_test_backend` |
+| Sur tag, avant les parcours Playwright et la charge k6 en RE7 | E2E backend | `veille_test_e2e` |
+
+Dans GitHub Actions, seuls les jobs d’intégration et d’E2E backend auront
+besoin des accès PostgreSQL de test. Chaque job définira les paramètres non
+sensibles dans `env` et générera sa clé `JWT_SECRET`. Le secret de dépôt
+`CI_DB_PASSWORD` alimentera `POSTGRES_PASSWORD` du service temporaire et
+`DB_PASSWORD` des tests. Les secrets des environnements `dev`, `re7` et `prod`
+restent réservés aux déploiements.
+
+**Exécution locale** — Créer les deux bases sur une instance de test avec un
+compte dédié. Depuis `backend/`, ouvrir un terminal PowerShell 7.1 ou supérieur
+et adapter l’hôte et le port à cette instance.
+
+    $env:NODE_ENV = 'test'
+    $env:ALLOW_TEST_DB_RESET = 'true'
+    $env:DB_HOST = '127.0.0.1'
+    $env:DB_PORT = '5432'
+    $env:DB_USERNAME = Read-Host 'Utilisateur PostgreSQL de test'
+    $env:DB_PASSWORD = Read-Host 'Mot de passe PostgreSQL de test' -MaskInput
+    $env:JWT_SECRET = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+
+    $env:DB_DATABASE = 'veille_test_backend'
+    npm.cmd run test:integration -- --ci --runInBand
+
+    $env:DB_DATABASE = 'veille_test_e2e'
+    npm.cmd run test:e2e -- --ci --runInBand
+
+Avant les migrations, puis au démarrage de Jest, les tests refusent une
+configuration incomplète, une clé JWT de moins de 32 caractères ou une base
+sans le préfixe `veille_test_`. Définir les variables dans le terminal dédié
+sans reprendre les accès du fichier `backend/.env` de développement.
+
 ### Environnements
 
 - DEV
