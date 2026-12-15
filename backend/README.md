@@ -92,10 +92,8 @@ docker compose --env-file .env.docker exec api npm run migration:run
 # Charger les comptes et données de démonstration décrits plus bas
 docker compose --env-file .env.docker exec api npm run seed
 
-# Exécuter les tests dans cet environnement
+# Exécuter les tests unitaires et HTTP sans PostgreSQL
 docker compose --env-file .env.docker exec api npm test -- --runInBand
-docker compose --env-file .env.docker exec api npm run test:integration -- --runInBand
-docker compose --env-file .env.docker exec api npm run test:e2e -- --runInBand
 
 # Ouvrir une session SQL dans la base Docker
 docker compose --env-file .env.docker exec postgres sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
@@ -103,6 +101,9 @@ docker compose --env-file .env.docker exec postgres sh -c 'psql -U "$POSTGRES_US
 # Arrêter et supprimer les conteneurs, en conservant les données
 docker compose --env-file .env.docker down
 ```
+
+Pour les tests d’intégration et de bout en bout, utiliser une base PostgreSQL
+temporaire dédiée en suivant la [procédure du monorepo](../README.md#validation-du-backend).
 
 Si le port 3000 est déjà occupé, renseigner `DOCKER_API_PORT=3001` dans
 `.env.docker`, puis relancer :
@@ -157,14 +158,12 @@ Au démarrage, `AppModule` valide les variables d'environnement avec Zod puis
 du schéma est désactivée (`synchronize: false`) : le démarrage ne crée ni ne modifie
 les tables.
 
-Pour vérifier la connexion réelle et les dépôts, lancer
-`npm run test:integration -- --runInBand`. Les parcours HTTP avec PostgreSQL
-(authentification, utilisateurs et listes) se lancent avec
-`npm run test:e2e -- --runInBand`.
-La base locale configurée dans `.env` sert au développement et aux tests.
-Ces deux commandes appliquent d'abord les migrations manquantes via
-`pretest:integration` ou `pretest:e2e`. Les migrations déjà enregistrées ne sont
-pas rejouées.
+Réserver la base configurée dans `.env` au développement. Les suites
+`test:integration` et `test:e2e` exigent une base temporaire dédiée.
+Avant les migrations, les scripts vérifient que le terminal définit
+`NODE_ENV=test`, `ALLOW_TEST_DB_RESET=true`, un `DB_DATABASE` commençant par
+`veille_test_`, les accès de test (`DB_HOST`, `DB_PORT`, `DB_USERNAME`,
+`DB_PASSWORD`) et un `JWT_SECRET` de test d’au moins 32 caractères.
 
 Les tests de listes utilisent les vraies tables et contraintes créées par les
 migrations. Leurs utilisateurs et listes sont créés dans des transactions annulées
@@ -274,43 +273,14 @@ SQL sont vérifiées séparément par les tests d'intégration.
 et les tests HTTP de `test/http/identity`, sans PostgreSQL. La couverture porte
 sur `src/identity/**/*.ts` et les rapports sont générés dans `coverage/identity`.
 
-Pour exécuter toutes les catégories, lancer `npm test`, puis
-`npm run test:integration -- --runInBand` et `npm run test:e2e -- --runInBand`
-avec la base configurée et démarrée.
+Pour préparer PostgreSQL et exécuter toutes les suites, suivre la section
+[Validation du backend](../README.md#validation-du-backend) du monorepo.
 
 ## Intégration continue (CI)
 
-Le workflow [CI backend](.github/workflows/ci.yml) s'exécute sur GitHub Actions
-à chaque push et pull request. Il peut aussi être lancé manuellement depuis
-l'onglet **Actions** une fois le workflow présent sur la branche principale.
-
-Sur Ubuntu avec Node.js 24, il exécute dans cet ordre :
-
-1. `npm ci` pour installer les versions du `package-lock.json`.
-2. `npm run format`, `npm run format:check`, `npm run lint` puis `npm run build`.
-3. `npm run test:cov -- --ci --runInBand` pour les tests unitaires et HTTP et le
-   contrôle de couverture à 80 %.
-4. `npm run test:integration -- --ci --runInBand`.
-5. `npm run test:e2e -- --ci --runInBand`.
-6. Conservation des rapports de couverture, même si une étape échoue.
-
-Les tests avec base de données utilisent un service PostgreSQL 17 temporaire,
-créé pour chaque job. Les scripts `pretest:integration` et `pretest:e2e`
-appliquent les migrations automatiquement. Les suites s'exécutent successivement
-pour éviter les interférences entre leurs données de test.
-
-La CI fonctionne sans `.env` : elle configure une base temporaire et utilise `JWT_SECRET_CI`, un secret réservé aux tests d’au moins 32 caractères. Chaque nouvelle exécution annule la précédente pour la même branche ou pull request.
-
-Les rapports sont accessibles sur GitHub dans **Actions => CI backend => une exécution => Artifacts => backend-coverage**, pendant **14 jours**. Après extraction, ouvrir `lcov-report/index.html` ; `lcov.info` et `coverage-summary.json` sont également inclus. S’ils n’ont pas été générés, un avertissement est affiché.
-
-Le contrôle de couverture peut être vérifié sans modifier les sources ni les seuils :
-- **Cas rouge** : une seule suite exécutée, couverture globale insuffisante, code de sortie attendu `1` ; rapports dans `coverage/ci-red`.
-- **Cas vert** : toutes les suites unitaires/HTTP passent et les quatre mesures atteignent **80 %**, code `0` ; les migrations et les tests d’intégration et e2e peuvent ensuite s’exécuter.
-
-Après avoir poussé le workflow, consulter **Actions → CI backend** pour voir
-le résultat et les logs de chaque étape. Pour rendre la CI obligatoire avant
-fusion, ajouter le contrôle **Lint, build et tests** aux contrôles requis de
-la règle de protection de la branche concernée, après sa première exécution.
+Le [workflow historique du backend](.github/workflows/ci.yml) est inactif
+dans le monorepo. La commande `npm run security:audit` échoue si npm détecte
+une vulnérabilité de gravité élevée ou critique.
 
 ## Deployment
 

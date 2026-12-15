@@ -15,6 +15,7 @@ const config: Config = {
   rootDir: '.',
   testMatch: [
     '<rootDir>/src/**/*.spec.ts',
+    '<rootDir>/test/*.spec.ts',
     '<rootDir>/test/http/**/*.http-spec.ts',
   ],
   transform: {
