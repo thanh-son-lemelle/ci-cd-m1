@@ -43,35 +43,73 @@ Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` 
     npm ci
     npm run dev
 
+### Intégration continue avec GitHub Actions
+
+À la racine du dépôt, [ci-cd.yml](.github/workflows/ci-cd.yml) appelle en
+parallèle [backend-ci.yml](.github/workflows/backend-ci.yml) et
+[frontend-ci.yml](.github/workflows/frontend-ci.yml). Une mise à jour de PR
+annule l’exécution précédente de cette PR.
+
+1. **Contrôles** — Chaque application (`API` ou `Web`) lance en parallèle le
+   formatage, le lint, les tests avec couverture et l’audit npm. L’API regroupe
+   les tests unitaires et HTTP et lance en parallèle les suites PostgreSQL prévues.
+2. **Build** — Chaque build démarre dès que tous les contrôles de son application
+   ont réussi, y compris les suites PostgreSQL requises pour l’API. Le build Web vérifie
+   les types après la génération des déclarations Nuxt UI par Vite.
+3. **Playwright** — Sur tag, seul le succès du build Web est requis, même si
+   l’API échoue. Playwright récupère `frontend/dist/` via l’artefact
+   `frontend-dist`, conservé **1 jour**.
+
+| Événement | Jobs de contrôle | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
+|---|---|---|---|---|
+| Pull request | 8 | 10 | Aucun | Non |
+| Push sur `main` | 9 | 11 | Intégration | Non |
+| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 13 | Intégration et E2E | Chromium, Firefox et WebKit |
+
+Chaque audit npm analyse le `package-lock.json` de son application et bloque
+son build dès la détection d’une vulnérabilité élevée ou critique.
+**Les deux audits échouent actuellement.** Seuls les contrôles s’exécutent
+dans ce cas.
+
+**Avant de pousser sur `main` ou de publier un tag**, créer `CI_DB_PASSWORD`,
+le seul secret de dépôt requis, dans **Settings → Secrets and variables → Actions → New repository secret**.
+Choisir un mot de passe réservé aux tests. Les PR ne reçoivent aucun secret de dépôt.
+
+Tous les jobs utilisent Node.js 24. Les jobs de test installent les dépendances
+avec `npm ci` et utilisent un cache npm par `package-lock.json`.
+Les permissions du `GITHUB_TOKEN` se limitent à `contents: read`.
+Dans l’onglet **Actions**, ouvrir une exécution pour télécharger les artefacts
+`backend-coverage`, `frontend-coverage` et, sur tag, `frontend-playwright-report`
+(rapport et traces d’échec). Ces rapports sont conservés **14 jours**,
+même en cas d’échec, sauf annulation.
+
+La CI exclut le parcours Kanban avec l’API réelle et la charge k6. Elle ne
+publie aucune image sur GHCR et ne déploie aucun environnement.
+
 ### Validation du backend
 
-**PR et début de DEV** — Depuis `backend/`, après `npm ci`, lancer les contrôles
+**PR, `main` et tags** — Depuis `backend/`, après `npm ci`, lancer les contrôles
 rapides, dont les tests unitaires et HTTP simulés, sans PostgreSQL.
 
     npm run format:check
     npm run lint
+    npm run test:cov -- --ci --runInBand
     npm run security:audit
     npm run build
-    npm run test:cov -- --ci --runInBand
 
-L’audit renvoie un code d’échec dès qu’une vulnérabilité élevée ou critique
-est détectée. La couverture minimale est de 80 % pour les lignes, les branches,
+La couverture minimale est de 80 % pour les lignes, les branches,
 les fonctions et les instructions.
 
 **Tests avec PostgreSQL 17** — Les suites appliquent les migrations et modifient
-des données. La CI prévue utilise deux bases temporaires distinctes.
+des données. Chaque suite dispose de son propre service PostgreSQL temporaire.
 
-| Étape prévue | Suite Jest | Base temporaire |
+| Push | Suite Jest | Base temporaire |
 |---|---|---|
-| Après les vérifications de DEV, avant le déploiement automatique en RE7, puis à nouveau sur tag | Intégration | `veille_test_backend` |
-| Sur tag, avant les parcours Playwright et la charge k6 en RE7 | E2E backend | `veille_test_e2e` |
+| `main` ou tag `vX.Y.Z` | Intégration | `veille_test_backend` |
+| Tag `vX.Y.Z` | E2E backend | `veille_test_e2e` |
 
-Dans GitHub Actions, seuls les jobs d’intégration et d’E2E backend auront
-besoin des accès PostgreSQL de test. Chaque job définira les paramètres non
-sensibles dans `env` et générera sa clé `JWT_SECRET`. Le secret de dépôt
-`CI_DB_PASSWORD` alimentera `POSTGRES_PASSWORD` du service temporaire et
-`DB_PASSWORD` des tests. Les secrets des environnements `dev`, `re7` et `prod`
-restent réservés aux déploiements.
+Chaque job PostgreSQL génère et masque sa clé `JWT_SECRET` et utilise
+`CI_DB_PASSWORD` pour `POSTGRES_PASSWORD` du service et `DB_PASSWORD` des tests.
 
 **Exécution locale** — Créer les deux bases sur une instance de test avec un
 compte dédié. Depuis `backend/`, ouvrir un terminal PowerShell 7.1 ou supérieur
@@ -98,22 +136,22 @@ sans reprendre les accès du fichier `backend/.env` de développement.
 
 ### Validation du frontend
 
-**PR et début de DEV** — Depuis `frontend/`, lancer les contrôles rapides sans
+**PR, `main` et tags** — Depuis `frontend/`, lancer les contrôles rapides sans
 navigateur ni backend. Vitest simule les appels à l’API et termine après un passage.
 
     npm ci
     npm run format:check
     npm run lint:check
-    npm run security:audit
     npm run test:coverage
+    npm run security:audit
     npm run build
 
 Les commandes `format:check` et `lint:check` laissent les sources intactes.
-L’audit échoue dès le niveau élevé. Vitest exige **80 % par fichier** sur les
-lignes, les branches, les fonctions et les instructions. Le rapport se trouve
-dans `coverage/index.html`. Le build produit `dist/` et vérifie les types.
+Vitest exige **80 % par fichier** sur les lignes, les branches, les fonctions
+et les instructions. Le rapport se trouve dans `coverage/index.html`.
+Le build produit `dist/` et vérifie les types.
 
-**Pipeline PROD sur tag** — Avant la qualification en RE7, Playwright teste
+**Tag `vX.Y.Z`** — Après la compilation, Playwright teste
 le build avec une API simulée sur Chromium, Firefox et WebKit. Pour reproduire
 cette étape, [installer les navigateurs](frontend/README.md#tests-navigateur)
 si nécessaire, libérer le port 4173 et ouvrir un terminal PowerShell dédié
@@ -129,8 +167,7 @@ dès le premier passage. Ouvrir `playwright-report/index.html` pour les résulta
 et consulter `test-results/` pour les traces d’échec.
 
 Le test de l’API réelle est exclu sur les trois navigateurs. Sous Windows,
-WebKit exclut aussi deux tests de navigation au clavier. Le parcours avec l’API
-réelle et les tests de charge k6 sont prévus en RE7 avant la promotion en PROD.
+WebKit exclut aussi deux tests de navigation au clavier.
 
 ### Parcours Kanban avec l’API réelle
 
@@ -310,5 +347,6 @@ depuis la racine du dépôt la boucle suivante.
 
 ### Documentation
 
-Les anciens workflows des applications sont conservés
-comme références inactives.
+Les anciens workflows [backend](backend/.github/workflows/ci.yml) et
+[frontend](frontend/.github/workflows/ci.yml) restent des références inactives
+dans ce monorepo.

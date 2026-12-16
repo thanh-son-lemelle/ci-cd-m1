@@ -1,0 +1,32 @@
+name: CI/CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  backend:
+    name: API
+    if: github.event.deleted != true
+    uses: ./.github/workflows/backend-ci.yml
+    with:
+      integration: ${{ github.event_name == 'push' }}
+      e2e: ${{ github.ref_type == 'tag' }}
+    secrets:
+      CI_DB_PASSWORD: ${{ github.event_name == 'push' && secrets.CI_DB_PASSWORD || '' }}
+
+  frontend:
+    name: Web
+    if: github.event.deleted != true
+    uses: ./.github/workflows/frontend-ci.yml
+    with:
+      playwright: ${{ github.ref_type == 'tag' }}
