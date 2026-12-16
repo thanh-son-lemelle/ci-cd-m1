@@ -132,6 +132,58 @@ Le test de l’API réelle est exclu sur les trois navigateurs. Sous Windows,
 WebKit exclut aussi deux tests de navigation au clavier. Le parcours avec l’API
 réelle et les tests de charge k6 sont prévus en RE7 avant la promotion en PROD.
 
+### Parcours Kanban avec l’API réelle
+
+Démarrer Docker et libérer le port 5173. Depuis la racine du dépôt, dans
+un terminal PowerShell dédié, lancer la pile locale. Les Dockerfiles installent
+les dépendances dans les conteneurs. Sur l’hôte, installer les dépendances
+du frontend et Chromium si nécessaire.
+
+    docker compose -f compose.local.yaml up --build -d --wait
+    docker compose -f compose.local.yaml ps
+    cd frontend
+    npm ci
+    npx --no-install playwright install chromium
+    npm run test:e2e:fullstack
+    cd ..
+
+Seul le frontend est publié sur `http://127.0.0.1:5173`. Vite transmet
+`/api` à NestJS, qui applique les migrations à la base PostgreSQL 17
+`veille_test_integration`. La pile utilise ses propres accès de test et
+son propre volume. Aucun fichier `.env` n’est nécessaire.
+
+Le test Chromium crée un compte unique, se connecte, crée une liste et
+une carte, puis modifie la carte. Le rechargement efface la session en
+mémoire. Après reconnexion, le test retrouve la liste, le nouveau titre et
+la description. Il supprime la liste et ses cartes, puis vérifie que le
+tableau est vide après une dernière connexion. Le compte reste en base.
+
+**Vérifier la détection d’une panne locale** — Après un premier passage
+réussi, depuis la racine, arrêter seulement l’API. Le frontend doit encore
+répondre en HTTP 200. Le test doit échouer sur `POST /api/auth/register`
+avec une erreur du proxy au lieu du statut 201. Après redémarrage de l’API,
+le même test doit réussir.
+
+    $env:E2E_BASE_URL = 'http://127.0.0.1:5173'
+    docker compose -f compose.local.yaml stop api
+    try {
+        (Invoke-WebRequest $env:E2E_BASE_URL).StatusCode
+        npm.cmd --prefix frontend run test:e2e:fullstack
+        if ($LASTEXITCODE -eq 0) { throw 'Le test a réussi sans API.' }
+    } finally {
+        docker compose -f compose.local.yaml up -d --wait api
+    }
+    npm.cmd --prefix frontend run test:e2e:fullstack
+
+Pour arrêter la pile en conservant les données, lancer
+`docker compose -f compose.local.yaml down`. Ajouter `-v` pour supprimer
+aussi le volume de test et les comptes créés.
+
+**Qualification en RE7** — Dans un autre terminal, définir `E2E_BASE_URL`
+avec l’URL du frontend déployé en RE7 et lancer `npm run test:e2e:fullstack`
+depuis `frontend/` avant la charge k6. Le test écrit en base. Ne jamais le
+lancer en production.
+
 ### Environnements
 
 - DEV
