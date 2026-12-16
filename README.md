@@ -28,7 +28,7 @@ Projet de mise en oeuvre d'une chaîne CI/CD avec GitHub Actions.
 
 Ouvrir deux terminaux à la racine du dépôt.
 
-**Terminal 1 — Backend**
+**Terminal 1 - Backend**
 
 Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` est absent, copier `backend/.env.example` vers `backend/.env`. Renseigner les accès à la base locale et un `JWT_SECRET` d’au moins 32 caractères avant d’appliquer les migrations.
 
@@ -37,7 +37,7 @@ Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` 
     npm run migration:run
     npm run start:dev
 
-**Terminal 2 — Frontend**
+**Terminal 2 - Frontend**
 
     cd frontend
     npm ci
@@ -50,24 +50,24 @@ parallèle [backend-ci.yml](.github/workflows/backend-ci.yml) et
 [frontend-ci.yml](.github/workflows/frontend-ci.yml). Une mise à jour de PR
 annule l’exécution précédente de cette PR.
 
-1. **Contrôles** — Chaque application (`API` ou `Web`) lance en parallèle le
+1. **Contrôles** - Chaque application (`API` ou `Web`) lance en parallèle le
    formatage, le lint, les tests avec couverture et l’audit npm. L’API regroupe
    les tests unitaires et HTTP et lance en parallèle les suites PostgreSQL prévues.
-2. **Build** — Chaque build démarre dès que tous les contrôles de son application
+2. **Build** - Chaque build démarre dès que tous les contrôles de son application
    ont réussi, y compris les suites PostgreSQL requises pour l’API. Le build Web vérifie
    les types après la génération des déclarations Nuxt UI par Vite.
-3. **Playwright** — Sur tag, seul le succès du build Web est requis, même si
+3. **Playwright** - Sur tag, seul le succès du build Web est requis, même si
    l’API échoue. Playwright récupère `frontend/dist/` via l’artefact
    `frontend-dist`, conservé **1 jour**.
-4. **Docker** — Sur PR, chaque application vérifie son image après son propre
+4. **Docker** - Sur PR, chaque application vérifie son image après son propre
    build, sans connexion à GHCR. Sur `main`, après réussite des deux CI,
    [docker-image.yml](.github/workflows/docker-image.yml) publie les deux images
    en parallèle. Chaque image utilise la cible `production` pour `linux/amd64`
    et son propre cache Buildx.
-5. **Références de déploiement** — Sur `main`, la CI enregistre les deux références
+5. **Références de déploiement** - Sur `main`, la CI enregistre les deux références
    `image@sha256:…` dans `images.env`. Sur tag Git, après les E2E et Playwright,
    elle ajoute la version aux images existantes et conserve les mêmes références.
-6. **[Bilan Google Chat](#bilan-google-chat)** — Sur `main` et sur tag, la CI
+6. **[Bilan Google Chat](#bilan-google-chat)** - Sur `main` et sur tag, la CI
    envoie un bilan en fin d’exécution, même si un contrôle ou une publication échoue.
 
 | Événement | Jobs de contrôle | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
@@ -84,8 +84,8 @@ bloqués. Le bilan s’exécute quand même sur `main` et sur tag.
 **Avant de pousser sur `main` ou de publier un tag**, créer deux secrets de dépôt
 dans **Settings → Secrets and variables → Actions → New repository secret**.
 
-- `CI_DB_PASSWORD` — Choisir un mot de passe réservé aux tests PostgreSQL.
-- `GOOGLE_CHAT_WEBHOOK` — Créer un webhook entrant dans l’espace Google Chat
+- `CI_DB_PASSWORD` - Choisir un mot de passe réservé aux tests PostgreSQL.
+- `GOOGLE_CHAT_WEBHOOK` - Créer un webhook entrant dans l’espace Google Chat
   destiné aux bilans et copier son URL complète dans ce secret.
 
 Les PR, y compris celles issues d’un fork, ne reçoivent aucun secret de dépôt
@@ -138,16 +138,16 @@ Le job `notify` utilise `actions: read` pour identifier les jobs en échec,
 le dernier succès et les rapports. Si l’API GitHub est indisponible, il
 utilise les résultats transmis par le workflow.
 
-**Échec de livraison** — Le bilan distingue les étapes en échec, annulées,
+**Échec de livraison** - Le bilan distingue les étapes en échec, annulées,
 bloquées ou absentes. Une étape requise manquante fait échouer le bilan.
 Sur tag, par exemple, un échec de l’API bloque la version GHCR. Le bilan
 ignore les builds Docker, car le tag réutilise les images de `main`.
 
-**Échec de notification** — Si le secret manque ou si l’envoi échoue,
+**Échec de notification** - Si le secret manque ou si l’envoi échoue,
 le job `notify` échoue sans afficher l’URL du webhook. Les résultats des
 jobs précédents restent visibles dans **Actions**.
 
-**Validation locale** — Depuis la racine, dans un terminal PowerShell dédié
+**Validation locale** - Depuis la racine, dans un terminal PowerShell dédié
 avec Node.js 24, lancer les tests puis simuler cet échec de l’API. Les tests
 et l’aperçu JSON (`--dry-run`) ne nécessitent aucun secret et n’envoient
 aucun message.
@@ -162,7 +162,7 @@ aucun message.
 
 ### Validation du backend
 
-**PR, `main` et tags** — Depuis `backend/`, après `npm ci`, lancer les contrôles
+**PR, `main` et tags** - Depuis `backend/`, après `npm ci`, lancer les contrôles
 rapides, dont les tests unitaires et HTTP simulés, sans PostgreSQL.
 
     npm run format:check
@@ -174,7 +174,7 @@ rapides, dont les tests unitaires et HTTP simulés, sans PostgreSQL.
 La couverture minimale est de 80 % pour les lignes, les branches,
 les fonctions et les instructions.
 
-**Tests avec PostgreSQL 17** — Les suites appliquent les migrations et modifient
+**Tests avec PostgreSQL 17** - Les suites appliquent les migrations et modifient
 des données. Chaque suite dispose de son propre service PostgreSQL temporaire.
 
 | Push | Suite Jest | Base temporaire |
@@ -185,7 +185,7 @@ des données. Chaque suite dispose de son propre service PostgreSQL temporaire.
 Chaque job PostgreSQL génère et masque sa clé `JWT_SECRET` et utilise
 `CI_DB_PASSWORD` pour `POSTGRES_PASSWORD` du service et `DB_PASSWORD` des tests.
 
-**Exécution locale** — Créer les deux bases sur une instance de test avec un
+**Exécution locale** - Créer les deux bases sur une instance de test avec un
 compte dédié. Depuis `backend/`, ouvrir un terminal PowerShell 7.1 ou supérieur
 et adapter l’hôte et le port à cette instance.
 
@@ -210,7 +210,7 @@ sans reprendre les accès du fichier `backend/.env` de développement.
 
 ### Validation du frontend
 
-**PR, `main` et tags** — Depuis `frontend/`, lancer les contrôles rapides sans
+**PR, `main` et tags** - Depuis `frontend/`, lancer les contrôles rapides sans
 navigateur ni backend. Vitest simule les appels à l’API et termine après un passage.
 
     npm ci
@@ -225,7 +225,7 @@ Vitest exige **80 % par fichier** sur les lignes, les branches, les fonctions
 et les instructions. Le rapport se trouve dans `coverage/index.html`.
 Le build produit `dist/` et vérifie les types.
 
-**Tag `vX.Y.Z`** — Après la compilation, Playwright teste
+**Tag `vX.Y.Z`** - Après la compilation, Playwright teste
 le build avec une API simulée sur Chromium, Firefox et WebKit. Pour reproduire
 cette étape, [installer les navigateurs](frontend/README.md#tests-navigateur)
 si nécessaire, libérer le port 4173 et ouvrir un terminal PowerShell dédié
@@ -269,7 +269,7 @@ mémoire. Après reconnexion, le test retrouve la liste, le nouveau titre et
 la description. Il supprime la liste et ses cartes, puis vérifie que le
 tableau est vide après une dernière connexion. Le compte reste en base.
 
-**Vérifier la détection d’une panne locale** — Après un premier passage
+**Vérifier la détection d’une panne locale** - Après un premier passage
 réussi, depuis la racine, arrêter seulement l’API. Le frontend doit encore
 répondre en HTTP 200. Le test doit échouer sur `POST /api/auth/register`
 avec une erreur du proxy au lieu du statut 201. Après redémarrage de l’API,
@@ -290,7 +290,7 @@ Pour arrêter la pile en conservant les données, lancer
 `docker compose -f compose.local.yaml down`. Ajouter `-v` pour supprimer
 aussi le volume de test et les comptes créés.
 
-**Qualification en RE7** — Dans un autre terminal, définir `E2E_BASE_URL`
+**Qualification en RE7** - Dans un autre terminal, définir `E2E_BASE_URL`
 avec l’URL du frontend déployé en RE7 et lancer `npm run test:e2e:fullstack`
 depuis `frontend/` avant la charge k6. Le test écrit en base. Ne jamais le
 lancer en production.
@@ -303,14 +303,14 @@ sélectionnent explicitement la cible `development`.
 
 Les deux images de production s’exécutent sans privilèges root.
 
-- **Backend** — Node.js lance `node dist/main.js` sur le port 3000.
+- **Backend** - Node.js lance `node dist/main.js` sur le port 3000.
   Avant le démarrage, appliquer les migrations compilées dans l’image avec
   `node node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js`.
-- **Frontend** — Nginx sert les fichiers Vue compilés sur le port 8080.
+- **Frontend** - Nginx sert les fichiers Vue compilés sur le port 8080.
   Il transmet les requêtes `/api` au service `api:3000` en conservant le chemin.
   Le navigateur utilise la même origine pour l’interface et l’API.
 
-**Validation locale** — Superposer `compose.images.yaml` à `compose.local.yaml`
+**Validation locale** - Superposer `compose.images.yaml` à `compose.local.yaml`
 avec une version de [Docker Compose compatible avec `!override` et `!reset`](https://docs.docker.com/reference/compose-file/merge/).
 Le projet `veille-images` utilise son propre volume PostgreSQL 17 et applique
 les migrations avant de lancer l’API. Les accès de cette pile sont réservés

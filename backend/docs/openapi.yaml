@@ -8,7 +8,7 @@ info:
     pour explorer et tester les routes directement.
   version: "1.0.0"
   contact:
-    name: La Plateforme — Master 1 Développement
+    name: La Plateforme - Master 1 Développement
 servers:
   - url: http://localhost:3000/api
     description: Serveur local de développement
@@ -350,7 +350,7 @@ components:
       description: Authentification manquante ou invalide
     Forbidden:
       description: >
-        Authentifié, mais accès refusé — soit parce que la ressource (liste/carte) appartient à un
+        Authentifié, mais accès refusé - soit parce que la ressource (liste/carte) appartient à un
         autre utilisateur, soit parce que l'action requiert un rôle (ex. admin) que l'utilisateur n'a pas.
     NotFound:
       description: Ressource introuvable

@@ -2,7 +2,7 @@
 
 Cette DoD s'applique à **tous les tickets de type Feature**, quel que soit le framework choisi (NestJS, Symfony, Spring Boot). Un ticket ne passe en colonne **Terminé** que si tous les points ci-dessous sont cochés.
 
-## DoD générale — tickets Feature
+## DoD générale - tickets Feature
 
 - [ ] **Code implémenté** et relu (auto-review a minima ; pull request si travail à plusieurs)
 - [ ] **Tests automatisés** couvrant :
@@ -19,13 +19,13 @@ Cette DoD s'applique à **tous les tickets de type Feature**, quel que soit le f
 - [ ] **Aucune régression** : la suite de tests complète du projet passe
 - [ ] **Code mergé** sur la branche principale
 
-## DoD allégée — tickets Chore / Infra
+## DoD allégée - tickets Chore / Infra
 
 - [ ] Le résultat est vérifiable (le serveur démarre, la commande fonctionne, etc.)
 - [ ] Documenté dans le README si un développeur qui arrive sur le projet en a besoin
 - [ ] Pas de régression sur l'existant
 
-## DoD — tickets Documentation
+## DoD - tickets Documentation
 
 - [ ] Contenu relu (orthographe, clarté)
 - [ ] Cohérent avec le contrat `openapi.yaml` et le `CAHIER_DES_CHARGES.md`
