@@ -1,0 +1,21 @@
+# Surcharge locale de compose.local.yaml pour tester les images de production.
+name: veille-images
+
+services:
+  api:
+    build:
+      target: production
+    command:
+      - sh
+      - -ec
+      - |
+        export JWT_SECRET="$$(node -p 'crypto.randomUUID()')"
+        node node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js
+        exec node dist/main.js
+
+  frontend:
+    build:
+      target: production
+    ports: !override
+      - '127.0.0.1:8080:8080'
+    environment: !reset {}

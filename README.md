@@ -184,6 +184,58 @@ avec l’URL du frontend déployé en RE7 et lancer `npm run test:e2e:fullstack`
 depuis `frontend/` avant la charge k6. Le test écrit en base. Ne jamais le
 lancer en production.
 
+### Images Docker de production
+
+Chaque Dockerfile construit la cible `production` par défaut. Les fichiers
+`backend/compose.yaml`, `frontend/compose.yaml` et `compose.local.yaml`
+sélectionnent explicitement la cible `development`.
+
+Les deux images de production s’exécutent sans privilèges root.
+
+- **Backend** — Node.js lance `node dist/main.js` sur le port 3000.
+  Avant le démarrage, appliquer les migrations compilées dans l’image avec
+  `node node_modules/typeorm/cli.js migration:run -d dist/database/data-source.js`.
+- **Frontend** — Nginx sert les fichiers Vue compilés sur le port 8080.
+  Il transmet les requêtes `/api` au service `api:3000` en conservant le chemin.
+  Le navigateur utilise la même origine pour l’interface et l’API.
+
+**Validation locale** — Superposer `compose.images.yaml` à `compose.local.yaml`
+avec une version de [Docker Compose compatible avec `!override` et `!reset`](https://docs.docker.com/reference/compose-file/merge/).
+Le projet `veille-images` utilise son propre volume PostgreSQL 17 et applique
+les migrations avant de lancer l’API. Les accès de cette pile sont réservés
+aux essais locaux.
+
+Depuis la racine, dans un terminal PowerShell dédié, libérer le port 8080
+et installer les dépendances frontend et Chromium comme indiqué ci-dessus.
+
+    docker compose -f compose.local.yaml -f compose.images.yaml up --build -d --wait
+    docker compose -f compose.local.yaml -f compose.images.yaml ps
+    $env:E2E_BASE_URL = 'http://127.0.0.1:8080'
+    Invoke-RestMethod "$env:E2E_BASE_URL/api/health"
+    npm.cmd --prefix frontend run test:e2e:fullstack
+
+`GET /api/health` vérifie la connexion à PostgreSQL sans authentification.
+L’API renvoie HTTP 200 avec `{"status":"ok"}` si la requête SQL réussit
+et HTTP 503 avec `{"status":"unavailable"}` si elle échoue.
+
+Pour vérifier la panne et la reprise sur cette pile locale, exécuter dans
+le même terminal PowerShell 7 les commandes ci-dessous. Le statut doit
+passer à 503, puis revenir à 200 sans redémarrage de l’API.
+
+    $health = "$env:E2E_BASE_URL/api/health"
+    docker compose -f compose.local.yaml -f compose.images.yaml stop postgres
+    try {
+        Invoke-WebRequest $health -SkipHttpErrorCheck | Select-Object StatusCode, Content
+    } finally {
+        docker compose -f compose.local.yaml -f compose.images.yaml up -d --wait postgres
+    }
+    Invoke-WebRequest $health | Select-Object StatusCode, Content
+
+Pour arrêter la pile en conservant le volume, lancer la commande suivante.
+Ajouter `-v` pour supprimer également les données de test de `veille-images`.
+
+    docker compose -f compose.local.yaml -f compose.images.yaml down
+
 ### Environnements
 
 - DEV

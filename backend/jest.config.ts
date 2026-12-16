@@ -23,6 +23,7 @@ const config: Config = {
   },
   moduleNameMapper: pathsToModuleNameMapper(paths, { prefix: '<rootDir>/' }),
   collectCoverageFrom: [
+    'src/health.controller.ts',
     'src/identity/**/*.ts',
     'src/kanban/**/*.ts',
     '!**/*.spec.ts',
