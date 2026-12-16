@@ -14,6 +14,9 @@ function env(jobs, overrides = {}) {
   return {
     CI_ENVIRONMENT: 'main',
     CI_COMMIT: 'abc1234',
+    CI_COMMIT_TITLE: 'CI \u00b7 Publier les rapports',
+    CI_COMMIT_AUTHOR: 'Camille Martin',
+    CI_COMMIT_BODY: 'API \u2014 Couverture\nWeb \u00b7 Tests',
     CI_RUN_URL: 'https://example.test/runs/7',
     CI_STATUS: 'success',
     CI_RESULTS: JSON.stringify({ backend: success, frontend: success, ...jobs }),
@@ -34,12 +37,59 @@ for (const [ref, jobs, title, last] of [
       [
         `*CI/CD - ${title} - SUCCÈS*`,
         'Commit `abc1234`',
+        'Titre - CI - Publier les rapports',
+        'Auteur - Camille Martin',
+        'Description - API - Couverture',
+        'Web - Tests',
         `Dernière étape réussie - ${last}`,
         '<https://example.test/runs/7|Run> - <https://example.test/runs/7#artifacts|Rapports> - <https://example.test/artifacts/42|image-digests>',
       ].join('\n'),
     );
   });
 }
+
+test('un commit sans corps conserve le titre et l’auteur sans ligne de description', () => {
+  for (const body of [undefined, '', ' \n ']) {
+    const { text } = buildReport(env(main, { CI_COMMIT_BODY: body }));
+    assert.match(
+      text,
+      /Titre - CI - Publier les rapports\nAuteur - Camille Martin\nDernière étape/,
+    );
+    assert.doesNotMatch(text, /Description/);
+  }
+});
+
+test('une fusion liste les commits inclus et neutralise les mentions Google Chat', () => {
+  const { text } = buildReport(
+    env(main, {
+      CI_COMMIT_BODY: 'Prévenir <users/all>',
+      CI_COMMITS: '1ab2345 Corriger les tests\n5bc9876 Documenter \u2014 les tests',
+    }),
+  );
+  assert.match(
+    text,
+    /Commits inclus\n- 1ab2345 Corriger les tests\n- 5bc9876 Documenter - les tests/,
+  );
+  assert.doesNotMatch(text, /<users\/all>/);
+});
+
+test('un tag distingue le commit testé des commits de la dernière fusion', () => {
+  const { text } = buildReport(
+    env(tag, { CI_ENVIRONMENT: 'v1.2.3', CI_COMMITS: '1ab2345 Corriger les tests' }),
+  );
+  assert.match(text, /Commits de la dernière fusion\n- 1ab2345 Corriger les tests/);
+  assert.doesNotMatch(text, /Commits inclus/);
+});
+
+test('une description très longue laisse la place aux commits et au diagnostic', () => {
+  const { text } = buildReport(
+    env(main, { CI_COMMIT_BODY: 'é'.repeat(20000), CI_COMMITS: '1ab2345 Corriger les tests' }),
+  );
+  assert.ok(Buffer.byteLength(JSON.stringify({ text })) <= 32000);
+  assert.match(text, /1ab2345 Corriger les tests/);
+  assert.match(text, /Dernière étape réussie/);
+  assert.match(text, /image-digests/);
+});
 
 test('un échec de l’audit npm est envoyé en JSON avec les étapes bloquées', async (t) => {
   const jobs = {

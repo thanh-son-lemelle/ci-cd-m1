@@ -13,6 +13,32 @@ const labels = {
   prod: 'PROD',
 };
 
+// Garder de la place pour les diagnostics et les liens dans les 32 000 octets de Google Chat.
+function commitText(value, maxBytes) {
+  const text = value.replaceAll('<', '‹').replaceAll('>', '›');
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  return (
+    Buffer.from(text)
+      .subarray(0, maxBytes)
+      .toString()
+      .replace(/\uFFFD$/, '') + '...'
+  );
+}
+
+function commitDetails(env) {
+  const lines = [];
+  if (env.CI_COMMIT_TITLE) lines.push(`Titre - ${commitText(env.CI_COMMIT_TITLE, 1500)}`);
+  if (env.CI_COMMIT_AUTHOR) lines.push(`Auteur - ${commitText(env.CI_COMMIT_AUTHOR, 500)}`);
+  const body = env.CI_COMMIT_BODY?.trim();
+  if (body) lines.push(`Description - ${commitText(body, 10000)}`);
+  if (env.CI_COMMITS) {
+    const heading =
+      env.CI_ENVIRONMENT === 'main' ? 'Commits inclus' : 'Commits de la dernière fusion';
+    lines.push(heading, commitText(`- ${env.CI_COMMITS.replaceAll('\n', '\n- ')}`, 15000));
+  }
+  return lines;
+}
+
 export function buildReport(env) {
   const jobs = JSON.parse(env.CI_RESULTS || '{}');
   const main = env.CI_ENVIRONMENT === 'main';
@@ -33,6 +59,7 @@ export function buildReport(env) {
   const lines = [
     `*CI/CD - ${main ? 'main' : `tag ${env.CI_ENVIRONMENT}`} - ${status}*`,
     `Commit \`${env.CI_COMMIT}\``,
+    ...commitDetails(env),
     `Dernière étape réussie - ${env.CI_LAST_SUCCESS || labels[last] || 'aucune'}`,
   ];
   for (const [label, details] of [
@@ -67,6 +94,6 @@ export function buildReport(env) {
   const manifest = jobs[main ? 'digests' : 'version']?.outputs?.manifest_url;
   if (manifest) links.push(`<${manifest}|image-digests>`);
   lines.push(links.join(' - '));
-  // Les noms de jobs récupérés sur GitHub peuvent encore utiliser les anciens séparateurs.
+  // Les noms de jobs et les messages de commit peuvent contenir les anciens séparateurs.
   return { text: lines.join('\n').replace(/[\u00b7\u2014]/gu, '-'), failed };
 }

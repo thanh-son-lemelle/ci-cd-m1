@@ -78,8 +78,8 @@ annule l’exécution précédente de cette PR.
 
 Chaque audit npm analyse le `package-lock.json` de son application et bloque
 son build dès la détection d’une vulnérabilité élevée ou critique.
-**Les deux audits échouent actuellement.** Les deux builds restent donc
-bloqués. Le bilan s’exécute quand même sur `main` et sur tag.
+Les alertes faibles ou modérées restent visibles sans bloquer le build.
+En cas d’échec, le bilan s’exécute quand même sur `main` et sur tag.
 
 **Avant de pousser sur `main` ou de publier un tag**, créer deux secrets de dépôt
 dans **Settings → Secrets and variables → Actions → New repository secret**.
@@ -119,7 +119,7 @@ sur le même commit. [Buildx](https://docs.docker.com/reference/cli/docker/build
 ajoute ce tag aux images par digest, sans les reconstruire. Une image absente
 ou une version déjà attribuée à un autre digest bloque la promotion.
 
-**Vérifications à effectuer sur GitHub une fois les audits corrigés**
+**Vérifications à effectuer sur GitHub**
 
 1. Sur une PR, vérifier dans **Actions** les deux builds Docker et l’absence
    d’archives Docker et de publication.
@@ -131,8 +131,15 @@ ou une version déjà attribuée à un autre digest bloque la promotion.
 
 ### Bilan Google Chat
 
-Le message indique le commit, la branche `main` ou le tag, le statut et la
-dernière étape réussie. Il contient des liens vers l’exécution et les artefacts
+Le message indique la branche `main` ou le tag, le statut, la dernière étape
+réussie et le commit testé (SHA, titre, auteur Git et description si présente).
+Sur `main`, il liste les autres commits apportés par le push avec leur SHA court
+et leur titre. Sur tag, il liste uniquement les commits apportés par la dernière
+fusion dans l’historique principal, même si le tag pointe sur un commit ultérieur.
+La liste est absente si aucun commit ne correspond. Les textes très longs
+sont abrégés pour laisser la place aux diagnostics et aux liens.
+
+Le bilan contient des liens vers l’exécution et les artefacts
 disponibles (couverture API et Web, rapport Playwright sur tag, `image-digests`).
 Le job `notify` utilise `actions: read` pour identifier les jobs en échec,
 le dernier succès et les rapports. Si l’API GitHub est indisponible, il
@@ -154,7 +161,14 @@ aucun message.
 
     node --test scripts/notify-google-chat.test.mjs
     $env:CI_ENVIRONMENT = 'v1.2.3'
-    $env:CI_COMMIT = 'abc1234'
+    $env:CI_COMMIT = git rev-parse HEAD
+    $env:CI_COMMIT_TITLE = git log -1 --format=%s
+    $env:CI_COMMIT_AUTHOR = git log -1 --format=%an
+    $env:CI_COMMIT_BODY = (git log -1 --format=%b) -join "`n"
+    $fusion = git log -1 --first-parent --merges --format=%H
+    if ($fusion) {
+        $env:CI_COMMITS = (git log --no-merges --reverse --format="%h %s" "$fusion^1..$fusion") -join "`n"
+    }
     $env:CI_RUN_URL = 'https://example.org/actions/runs/42'
     $env:CI_STATUS = 'failure'
     $env:CI_RESULTS = '{"backend":{"result":"failure"},"frontend":{"result":"success"},"version":{"result":"skipped"}}'
