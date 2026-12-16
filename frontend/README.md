@@ -1,6 +1,6 @@
 # Veille Kanban — frontend
 
-Vue 3, TypeScript, Vite, Vue Router, Pinia et Nuxt UI. Commandes à lancer à la racine du dépôt.
+Vue 3, TypeScript, Vite, Vue Router, Pinia et Nuxt UI. Lancer les commandes depuis `frontend/` dans le monorepo `ci-cd-m1`.
 
 ## Prérequis
 
@@ -11,8 +11,6 @@ Vue 3, TypeScript, Vite, Vue Router, Pinia et Nuxt UI. Commandes à lancer à la
 ## Lancement local
 
 ```sh
-git clone https://github.com/thanh-son-lemelle/veille-techno-frontend.git
-cd veille-techno-frontend
 npm ci
 npm run dev
 ```
@@ -83,8 +81,9 @@ Lancer les E2E sur l'hôte avec Node et `npm ci` : l'image ne contient pas les n
 | `npm run test:unit -- --run` | Un seul passage |
 | `npm run test:unit -- --run src/views/__tests__/LoginView.spec.ts` | Un fichier précis |
 | `npm run test:coverage` | Suite unitaire et couverture |
-| `npx --no-install oxlint . --deny-warnings` | Lint sans correction |
-| `npx --no-install eslint . --max-warnings=0` | Lint sans correction |
+| `npm run format:check` | Vérification Prettier de `src/` sans réécriture |
+| `npm run lint:check` | Oxlint et ESLint sans correction, avec échec au premier avertissement |
+| `npm run security:audit` | Audit npm avec échec dès le niveau élevé |
 | `npm run build` | Build dans `dist/` et vérification TypeScript |
 | `npm run type-check` | Typage seul, après génération des déclarations par Vite |
 | `npm run lint` | **Modifie les fichiers** : corrections Oxlint et ESLint |
@@ -164,4 +163,6 @@ try {
 }
 ```
 
-La CI suit cette séquence : installation, lint sans correction, couverture, build, installation des navigateurs et E2E. Voir `.github/workflows/ci.yml`.
+Le [workflow historique](.github/workflows/ci.yml) est inactif dans le monorepo.
+La section [Validation du frontend](../README.md#validation-du-frontend) décrit
+les contrôles de PR et de DEV ainsi que la suite Playwright prévue sur tag.
