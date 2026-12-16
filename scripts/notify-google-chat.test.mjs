@@ -32,10 +32,10 @@ for (const [ref, jobs, title, last] of [
     assert.equal(
       report.text,
       [
-        `*CI/CD · ${title} · SUCCÈS*`,
+        `*CI/CD - ${title} - SUCCÈS*`,
         'Commit `abc1234`',
-        `Dernière étape réussie — ${last}`,
-        '<https://example.test/runs/7|Run> · <https://example.test/runs/7#artifacts|Rapports> · <https://example.test/artifacts/42|image-digests>',
+        `Dernière étape réussie - ${last}`,
+        '<https://example.test/runs/7|Run> - <https://example.test/runs/7#artifacts|Rapports> - <https://example.test/artifacts/42|image-digests>',
       ].join('\n'),
     );
   });
@@ -50,8 +50,8 @@ test('un échec de l’audit npm est envoyé en JSON avec les étapes bloquées'
   };
   const input = env(jobs, {
     CI_STATUS: 'failure',
-    CI_FAILURE_SUMMARY: 'Web / 1. Contrôles · Audit npm',
-    CI_LAST_SUCCESS: 'API / Tests',
+    CI_FAILURE_SUMMARY: 'Web / 1. Contrôles \u00b7 Audit npm',
+    CI_LAST_SUCCESS: 'API / 1. Contrôles \u2014 Intégration',
     CI_REPORTS: JSON.stringify({
       'backend-coverage': 17,
       'frontend-coverage': 23,
@@ -61,10 +61,10 @@ test('un échec de l’audit npm est envoyé en JSON avec les étapes bloquées'
   const send = t.mock.fn(async () => ({ ok: true }));
   const report = await notify(input, send);
   assert.equal(report.failed, true);
-  assert.match(report.text, /main · ÉCHEC/);
-  assert.match(report.text, /Dernière étape réussie — API \/ Tests/);
-  assert.match(report.text, /En échec — Web \/ 1\. Contrôles · Audit npm/);
-  assert.match(report.text, /Étapes bloquées — Docker API, Docker Web, Manifeste des images/);
+  assert.match(report.text, /main - ÉCHEC/);
+  assert.match(report.text, /Dernière étape réussie - API \/ 1\. Contrôles - Intégration/);
+  assert.match(report.text, /En échec - Web \/ 1\. Contrôles - Audit npm/);
+  assert.match(report.text, /Étapes bloquées - Docker API, Docker Web, Manifeste des images/);
   assert.ok(report.text.includes(`<${input.CI_RUN_URL}/artifacts/17|`));
   assert.ok(report.text.includes(`<${input.CI_RUN_URL}/artifacts/23|`));
   assert.doesNotMatch(report.text, /artifacts\/29|Playwright|image-digests|fictif/);
@@ -80,7 +80,7 @@ test('un échec de l’audit npm est envoyé en JSON avec les étapes bloquées'
 test('un manifeste obligatoire absent fait échouer le bilan malgré le succès de la CI', () => {
   const report = buildReport(env({ ...main, digests: undefined }));
   assert.equal(report.failed, true);
-  assert.match(report.text, /Étapes absentes — Manifeste des images/);
+  assert.match(report.text, /Étapes absentes - Manifeste des images/);
 });
 
 test('une version annulée conserve le lien du rapport Playwright déjà disponible', () => {
@@ -93,7 +93,7 @@ test('une version annulée conserve le lien du rapport Playwright déjà disponi
   const { text, failed } = buildReport(input);
   assert.equal(failed, true);
   assert.match(text, /ANNULÉ/);
-  assert.match(text, /Étapes annulées — Version GHCR/);
+  assert.match(text, /Étapes annulées - Version GHCR/);
   assert.ok(text.includes(`<${input.CI_RUN_URL}/artifacts/29|Playwright>`));
   assert.doesNotMatch(text, /Docker|image-digests/);
 });
@@ -101,7 +101,7 @@ test('une version annulée conserve le lien du rapport Playwright déjà disponi
 test('un échec de publication Docker bloque le manifeste', () => {
   const { text, failed } = buildReport(env({ ...main, 'docker-web': failure, digests: skipped }));
   assert.equal(failed, true);
-  assert.match(text, /En échec — Docker Web\nÉtapes bloquées — Manifeste des images/);
+  assert.match(text, /En échec - Docker Web\nÉtapes bloquées - Manifeste des images/);
   assert.doesNotMatch(text, /image-digests/);
 });
 
@@ -110,7 +110,7 @@ test('un échec d’intégration après DEV bloque RE7', () => {
     env({ ...main, dev: success, integration: failure, re7: skipped }),
   );
   assert.equal(failed, true);
-  assert.match(text, /Dernière étape réussie — DEV\nEn échec — Intégration\nÉtapes bloquées — RE7/);
+  assert.match(text, /Dernière étape réussie - DEV\nEn échec - Intégration\nÉtapes bloquées - RE7/);
 });
 
 test('un échec k6 sur tag précise les mesures et le blocage de PROD', () => {
@@ -118,8 +118,8 @@ test('un échec k6 sur tag précise les mesures et le blocage de PROD', () => {
   const jobs = { ...tag, k6: { ...failure, outputs }, version: skipped, prod: skipped };
   const { text, failed } = buildReport(env(jobs, { CI_ENVIRONMENT: 'v1.2.3' }));
   assert.equal(failed, true);
-  assert.match(text, /En échec — k6\nÉtapes bloquées — Version GHCR, PROD/);
-  assert.match(text, /k6 · P95 740 ms · Échecs HTTP 0 % · Seuils dépassés — http_req_duration/);
+  assert.match(text, /En échec - k6\nÉtapes bloquées - Version GHCR, PROD/);
+  assert.match(text, /k6 - P95 740 ms - Échecs HTTP 0 % - Seuils dépassés - http_req_duration/);
 });
 
 test('un webhook absent ou hors de Google Chat ne déclenche aucun envoi', async (t) => {

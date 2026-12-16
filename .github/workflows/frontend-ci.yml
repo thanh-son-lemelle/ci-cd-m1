@@ -17,7 +17,7 @@ defaults:
 
 jobs:
   format:
-    name: 1. Contrôles · Formatage
+    name: 1. Contrôles - Formatage
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -43,7 +43,7 @@ jobs:
         run: npm run format:check
 
   lint:
-    name: 1. Contrôles · Lint
+    name: 1. Contrôles - Lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -54,7 +54,7 @@ jobs:
         run: npm run lint:check
 
   tests:
-    name: 1. Contrôles · Vitest
+    name: 1. Contrôles - Vitest
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -74,7 +74,7 @@ jobs:
           retention-days: 14
 
   audit:
-    name: 1. Contrôles · Audit npm
+    name: 1. Contrôles - Audit npm
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

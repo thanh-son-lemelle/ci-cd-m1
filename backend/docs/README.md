@@ -1,16 +1,16 @@
-# Veille Technologique Backend — Kanban Board API (template)
+# Veille Technologique Backend - Kanban Board API (template)
 
-Base de démarrage commune pour l'exercice de veille technologique backend (NestJS / Symfony / Spring Boot) — La Plateforme, Master 1 Développement.
+Base de démarrage commune pour l'exercice de veille technologique backend (NestJS / Symfony / Spring Boot) - La Plateforme, Master 1 Développement.
 
 Ce repository (une fois publié en tant que **template GitHub**, voir `GITHUB_SETUP.md`) permet à chaque élève de partir d'une copie indépendante avec :
 
-- **`CAHIER_DES_CHARGES.md`** — les fonctionnalités et routes attendues, indépendamment du framework choisi.
-- **`openapi.yaml`** — le contrat d'API (Swagger/OpenAPI), testable immédiatement dans Swagger Editor, Postman ou Insomnia, avant même d'avoir codé quoi que ce soit.
-- **`TICKETS.md`** — le backlog détaillé : chaque ticket avec sa user story, ses critères d'acceptation (cas nominal **et** cas d'erreur explicites), sa priorité (MoSCoW) et son estimation.
-- **`DEFINITION_OF_DONE.md`** — la Definition of Done commune à tous les tickets : couverture de test ≥ 80 %, documentation Swagger à jour, gestion des erreurs conforme.
-- **`backlog.csv`** — le même backlog, prêt à importer en masse dans un GitHub Project.
-- **`.github/ISSUE_TEMPLATE/feature.yml`** — un formulaire d'issue qui impose la structure (domaine, priorité, user story, critères d'acceptation nominal/erreurs, checklist DoD) à chaque nouveau ticket créé.
-- **`GITHUB_PROJECT_SETUP.md`** — comment monter le board Kanban : attributs des tickets et regroupement par domaine (équivalent de swimlanes).
+- **`CAHIER_DES_CHARGES.md`** - les fonctionnalités et routes attendues, indépendamment du framework choisi.
+- **`openapi.yaml`** - le contrat d'API (Swagger/OpenAPI), testable immédiatement dans Swagger Editor, Postman ou Insomnia, avant même d'avoir codé quoi que ce soit.
+- **`TICKETS.md`** - le backlog détaillé : chaque ticket avec sa user story, ses critères d'acceptation (cas nominal **et** cas d'erreur explicites), sa priorité (MoSCoW) et son estimation.
+- **`DEFINITION_OF_DONE.md`** - la Definition of Done commune à tous les tickets : couverture de test ≥ 80 %, documentation Swagger à jour, gestion des erreurs conforme.
+- **`backlog.csv`** - le même backlog, prêt à importer en masse dans un GitHub Project.
+- **`.github/ISSUE_TEMPLATE/feature.yml`** - un formulaire d'issue qui impose la structure (domaine, priorité, user story, critères d'acceptation nominal/erreurs, checklist DoD) à chaque nouveau ticket créé.
+- **`GITHUB_PROJECT_SETUP.md`** - comment monter le board Kanban : attributs des tickets et regroupement par domaine (équivalent de swimlanes).
 
 ## Pourquoi ce contrat est commun
 

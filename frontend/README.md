@@ -1,4 +1,4 @@
-# Veille Kanban — frontend
+# Veille Kanban - frontend
 
 Vue 3, TypeScript, Vite, Vue Router, Pinia et Nuxt UI. Lancer les commandes depuis `frontend/` dans le monorepo `ci-cd-m1`.
 

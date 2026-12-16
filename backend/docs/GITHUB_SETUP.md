@@ -1,6 +1,6 @@
 # Mettre en place le repo template GitHub
 
-Ce dossier contient tout ce qu'il faut pour créer un repository GitHub que chaque élève pourra dupliquer indépendamment ("fork" fonctionnel via les templates GitHub — Jira ne le permet pas nativement, d'où ce choix).
+Ce dossier contient tout ce qu'il faut pour créer un repository GitHub que chaque élève pourra dupliquer indépendamment ("fork" fonctionnel via les templates GitHub - Jira ne le permet pas nativement, d'où ce choix).
 
 ## 1. Créer le repository
 
@@ -17,7 +17,7 @@ Ce dossier contient tout ce qu'il faut pour créer un repository GitHub que chaq
    - `.github/ISSUE_TEMPLATE/config.yml`
 3. Dans **Settings → General**, cochez **"Template repository"**.
 
-À partir de là, chaque élève voit un bouton **"Use this template"** sur la page du repo : il crée sa propre copie indépendante dans son compte, sans historique lié à l'original — y compris le formulaire d'issue et la DoD. C'est l'équivalent d'un vrai "fork" personnel, ce que Jira ne propose pas.
+À partir de là, chaque élève voit un bouton **"Use this template"** sur la page du repo : il crée sa propre copie indépendante dans son compte, sans historique lié à l'original - y compris le formulaire d'issue et la DoD. C'est l'équivalent d'un vrai "fork" personnel, ce que Jira ne propose pas.
 
 ## 2. Créer le GitHub Project (Kanban)
 

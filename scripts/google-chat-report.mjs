@@ -31,9 +31,9 @@ export function buildReport(env) {
   const status = env.CI_STATUS === 'cancelled' ? 'ANNULÉ' : failed ? 'ÉCHEC' : 'SUCCÈS';
   const last = stages.findLast((id) => jobs[id]?.result === 'success');
   const lines = [
-    `*CI/CD · ${main ? 'main' : `tag ${env.CI_ENVIRONMENT}`} · ${status}*`,
+    `*CI/CD - ${main ? 'main' : `tag ${env.CI_ENVIRONMENT}`} - ${status}*`,
     `Commit \`${env.CI_COMMIT}\``,
-    `Dernière étape réussie — ${env.CI_LAST_SUCCESS || labels[last] || 'aucune'}`,
+    `Dernière étape réussie - ${env.CI_LAST_SUCCESS || labels[last] || 'aucune'}`,
   ];
   for (const [label, details] of [
     ['En échec', env.CI_FAILURE_SUMMARY || names('failure')],
@@ -41,7 +41,7 @@ export function buildReport(env) {
     ['Étapes bloquées', names('skipped')],
     ['Étapes absentes', names(undefined)],
   ]) {
-    if (details) lines.push(`${label} — ${details}`);
+    if (details) lines.push(`${label} - ${details}`);
   }
 
   if (!main && jobs.k6?.outputs && jobs.k6.result !== 'skipped') {
@@ -50,8 +50,8 @@ export function buildReport(env) {
     if (p95_ms != null) metrics.push(`P95 ${p95_ms} ms`);
     if (http_failure_rate != null) metrics.push(`Échecs HTTP ${http_failure_rate} %`);
     if (failed_thresholds != null)
-      metrics.push(`Seuils dépassés — ${failed_thresholds || 'aucun'}`);
-    if (metrics.length) lines.push(`k6 · ${metrics.join(' · ')}`);
+      metrics.push(`Seuils dépassés - ${failed_thresholds || 'aucun'}`);
+    if (metrics.length) lines.push(`k6 - ${metrics.join(' - ')}`);
   }
 
   const links = [`<${env.CI_RUN_URL}|Run>`];
@@ -66,6 +66,7 @@ export function buildReport(env) {
   if (!env.CI_REPORTS) links.push(`<${env.CI_RUN_URL}#artifacts|Rapports>`);
   const manifest = jobs[main ? 'digests' : 'version']?.outputs?.manifest_url;
   if (manifest) links.push(`<${manifest}|image-digests>`);
-  lines.push(links.join(' · '));
-  return { text: lines.join('\n'), failed };
+  lines.push(links.join(' - '));
+  // Les noms de jobs récupérés sur GitHub peuvent encore utiliser les anciens séparateurs.
+  return { text: lines.join('\n').replace(/[\u00b7\u2014]/gu, '-'), failed };
 }

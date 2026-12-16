@@ -1,4 +1,4 @@
-# Cahier des charges — API Kanban Board
+# Cahier des charges - API Kanban Board
 
 > Contrat de référence pour l'exercice de veille technologique backend (NestJS / Symfony / Spring Boot).
 > Ce document liste les fonctionnalités et les routes attendues, **indépendamment du framework choisi**. C'est ce contrat commun qui permettra de comparer les implémentations à la fin de l'exercice.
@@ -29,7 +29,7 @@ Libre à vous d'adapter les noms de champs à votre implémentation, tant que le
 ### Propriété des ressources
 
 - Une **List** appartient à l'utilisateur qui l'a créée (`ownerId`). Une **Card** hérite du propriétaire de sa liste.
-- Un utilisateur ne peut **modifier ou supprimer** qu'une liste ou une carte dont il est l'auteur. Toute tentative sur une ressource dont il n'est pas l'auteur renvoie **403 Forbidden** (pas 404 : on choisit ici d'être explicite sur le refus de droits plutôt que de masquer l'existence de la ressource — c'est un choix assumé, une variante en 404 "opaque" est acceptable si vous la justifiez dans votre README).
+- Un utilisateur ne peut **modifier ou supprimer** qu'une liste ou une carte dont il est l'auteur. Toute tentative sur une ressource dont il n'est pas l'auteur renvoie **403 Forbidden** (pas 404 : on choisit ici d'être explicite sur le refus de droits plutôt que de masquer l'existence de la ressource - c'est un choix assumé, une variante en 404 "opaque" est acceptable si vous la justifiez dans votre README).
 - `GET /api/lists` ne retourne que les listes de l'utilisateur connecté (scoping implicite : pas besoin de 403 puisqu'aucune ressource tierce n'est exposée dans une liste de résultats).
 - Ce contrôle de propriété s'ajoute au contrôle d'authentification (401) et de rôle (403 admin/non-admin sur `/api/users/{id}`) : les deux sont des cas de 403 distincts, à tester séparément.
 
@@ -83,7 +83,7 @@ Toutes les routes sont préfixées par `/api` (c'est aussi le point d'entrée de
 - La documentation Swagger est accessible sur `/api` et permet de tester chaque route directement depuis le navigateur.
 - Le fichier `openapi.yaml` fourni dans ce repo peut être importé tel quel dans Swagger UI / Postman / Insomnia pour valider le contrat, quel que soit le framework choisi.
 
-**Le détail ticket par ticket** — user story, critères d'acceptation Given/When/Then (cas nominal **et** cas d'erreur : 400/401/403/404/409 selon le ticket), priorité et estimation — est dans `TICKETS.md`. La Definition of Done commune à tous les tickets (couverture de test, documentation Swagger, gestion des erreurs) est dans `DEFINITION_OF_DONE.md`.
+**Le détail ticket par ticket** - user story, critères d'acceptation Given/When/Then (cas nominal **et** cas d'erreur : 400/401/403/404/409 selon le ticket), priorité et estimation - est dans `TICKETS.md`. La Definition of Done commune à tous les tickets (couverture de test, documentation Swagger, gestion des erreurs) est dans `DEFINITION_OF_DONE.md`.
 
 ## Aller plus loin (optionnel)
 

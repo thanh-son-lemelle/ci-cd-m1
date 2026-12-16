@@ -5,7 +5,7 @@ Ce document décrit comment configurer le board pour qu'il porte lui-même les b
 ## 1. Créer le Project
 
 1. Sur le repo (ou au niveau de ton compte/organisation) : **Projects → New project → Board**.
-2. Nomme-le par exemple `Kanban Board API — Backlog`.
+2. Nomme-le par exemple `Kanban Board API - Backlog`.
 
 ## 2. Créer les champs personnalisés (attributs des tickets)
 

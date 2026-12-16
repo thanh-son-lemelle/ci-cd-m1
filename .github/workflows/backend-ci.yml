@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   format:
-    name: 1. Contrôles · Formatage
+    name: 1. Contrôles - Formatage
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -48,7 +48,7 @@ jobs:
         run: npm run format:check
 
   lint:
-    name: 1. Contrôles · Lint
+    name: 1. Contrôles - Lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -59,7 +59,7 @@ jobs:
         run: npm run lint
 
   tests:
-    name: 1. Contrôles · Jest + HTTP
+    name: 1. Contrôles - Jest + HTTP
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -79,7 +79,7 @@ jobs:
           retention-days: 14
 
   audit:
-    name: 1. Contrôles · Audit npm
+    name: 1. Contrôles - Audit npm
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -95,7 +95,7 @@ jobs:
         run: npm run security:audit
 
   integration:
-    name: 1. Contrôles · Intégration
+    name: 1. Contrôles - Intégration
     if: github.event_name == 'push' && inputs.integration
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -134,7 +134,7 @@ jobs:
           npm run "test:$TEST_SUITE" -- --ci --runInBand
 
   e2e:
-    name: 1. Contrôles · E2E
+    name: 1. Contrôles - E2E
     if: github.event_name == 'push' && inputs.e2e
     runs-on: ubuntu-latest
     timeout-minutes: 15
