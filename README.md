@@ -238,9 +238,75 @@ Ajouter `-v` pour supprimer également les données de test de `veille-images`.
 
 ### Environnements
 
-- DEV
-- RE7
-- PROD
+`deploy/compose.yaml` lance trois simulations locales avec les mêmes images
+de production. Chaque projet Compose possède son réseau, son volume
+PostgreSQL et ses secrets. Seul Nginx publie un port sur la machine.
+
+| Environnement | Projet Compose | Fichier privé | Base et utilisateur | Frontend |
+|---|---|---|---|---|
+| DEV | `veille-dev` | `deploy/dev.env` | `veille_dev` | http://127.0.0.1:8081 |
+| RE7 | `veille-re7` | `deploy/re7.env` | `veille_re7` | http://127.0.0.1:8082 |
+| PROD locale | `veille-prod` | `deploy/prod.env` | `veille_prod` | http://127.0.0.1:8083 |
+
+Depuis la racine du dépôt, ouvrir un terminal PowerShell 7 dédié sans
+variables `VEILLE_*` ni `COMPOSE_PROJECT_NAME` héritées. Elles auraient
+priorité sur les fichiers et pourraient faire démarrer deux piles sous
+le même nom. Construire chaque image une seule fois.
+
+    docker build -t veille-api:local ./backend
+    docker build -t veille-frontend:local ./frontend
+
+Les modèles `deploy/*.env.example` référencent ces deux images locales.
+Pour promouvoir une version publiée, renseigner les mêmes références par
+digest dans `VEILLE_API_IMAGE` et `VEILLE_FRONTEND_IMAGE` sur les trois piles.
+
+Git ignore les fichiers privés `deploy/*.env`. Générer un mot de passe
+PostgreSQL et une clé JWT distincts par environnement. Conserver ces fichiers
+pour les démarrages suivants. Changer le mot de passe dans le fichier ne
+modifie pas celui d’une base déjà initialisée.
+
+    foreach ($stage in 'dev', 're7', 'prod') {
+        $file = "deploy/$stage.env"
+        if (Test-Path -LiteralPath $file) { continue }
+        $config = Get-Content -LiteralPath "$file.example" -Raw
+        foreach ($key in 'VEILLE_DB_PASSWORD', 'VEILLE_JWT_SECRET') {
+            $value = node -p "require('node:crypto').randomBytes(32).toString('hex')"
+            if ($LASTEXITCODE -ne 0) { throw 'Échec de la génération des secrets' }
+            $config = $config.Replace("$key=", "$key=$value")
+        }
+        $config | Out-File -LiteralPath $file -Encoding utf8 -NoNewline -NoClobber
+    }
+
+Valider chaque configuration sans afficher les secrets, puis démarrer les
+trois piles. Les trois appels à `/api/health` doivent renvoyer `status: ok`.
+
+    foreach ($stage in 'dev', 're7', 'prod') {
+        docker compose -f deploy/compose.yaml --env-file "deploy/$stage.env" config --quiet
+        if ($LASTEXITCODE -ne 0) { throw "Configuration invalide pour $stage" }
+        docker compose -f deploy/compose.yaml --env-file "deploy/$stage.env" up -d --wait
+        if ($LASTEXITCODE -ne 0) { throw "Démarrage impossible pour $stage" }
+    }
+    foreach ($port in 8081, 8082, 8083) {
+        Invoke-RestMethod "http://127.0.0.1:$port/api/health"
+    }
+
+Pour vérifier l’isolation, créer une liste dans DEV, arrêter cette pile puis
+contrôler que RE7 et PROD locale répondent toujours. Après redémarrage de
+DEV, se reconnecter au même compte et retrouver la liste. La commande
+`down` conserve le volume PostgreSQL. Ces essais se limitent aux simulations
+locales et ne doivent jamais cibler la production distante.
+
+    docker compose -f deploy/compose.yaml --env-file deploy/dev.env down
+    Invoke-RestMethod http://127.0.0.1:8082/api/health
+    Invoke-RestMethod http://127.0.0.1:8083/api/health
+    docker compose -f deploy/compose.yaml --env-file deploy/dev.env up -d --wait
+
+Pour arrêter les trois simulations en conservant leurs données, exécuter
+depuis la racine du dépôt la boucle suivante.
+
+    foreach ($stage in 'dev', 're7', 'prod') {
+        docker compose -f deploy/compose.yaml --env-file "deploy/$stage.env" down
+    }
 
 ### Documentation
 
