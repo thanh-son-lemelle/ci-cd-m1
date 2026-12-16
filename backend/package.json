@@ -71,5 +71,11 @@
     "ts-node": "^10.9.2",
     "tsconfig-paths": "^4.2.0",
     "typescript": "^6.0.2"
+  },
+  "overrides": {
+    "@nestjs/mau": {
+      "inquirer": "^8.2.7",
+      "undici": "^6.29.2"
+    }
   }
 }
