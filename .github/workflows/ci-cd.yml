@@ -154,6 +154,7 @@ jobs:
       - name: Récupérer le code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Installer Node.js
@@ -185,6 +186,7 @@ jobs:
           GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
           CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           CI_COMMIT: ${{ github.sha }}
+          CI_BEFORE: ${{ github.event.before }}
           CI_ENVIRONMENT: ${{ github.ref_name }}
           CI_STATUS: >-
             ${{ contains(needs.*.result, 'failure') && 'failure'
@@ -193,4 +195,20 @@ jobs:
           CI_FAILURE_SUMMARY: ${{ steps.diagnostics.outputs.failures }}
           CI_LAST_SUCCESS: ${{ steps.diagnostics.outputs.last_success }}
           CI_REPORTS: ${{ steps.diagnostics.outputs.reports }}
-        run: node scripts/notify-google-chat.mjs
+        run: |
+          export CI_COMMIT_TITLE CI_COMMIT_AUTHOR CI_COMMIT_BODY CI_COMMITS
+          CI_COMMIT_TITLE=$(git log -1 --format=%s "$CI_COMMIT")
+          CI_COMMIT_AUTHOR=$(git log -1 --format=%an "$CI_COMMIT")
+          CI_COMMIT_BODY=$(git log -1 --format=%b "$CI_COMMIT")
+
+          tip="$CI_COMMIT"
+          base="$CI_BEFORE"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tip=$(git log -1 --first-parent --merges --format=%H "$CI_COMMIT")
+            base="$tip^1"
+          fi
+          if [[ -n "$tip" ]] && git rev-parse --verify --quiet "$base^{commit}" >/dev/null; then
+            # Partir des parents pour ne pas répéter le commit déjà présenté.
+            CI_COMMITS=$(git log --no-merges --reverse --format='%h %s' "$tip^@" "^$base")
+          fi
+          node scripts/notify-google-chat.mjs
