@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { deferNextResponse } from './defer-next-response'
 
 const lists = ['À lire', 'En cours', 'Terminé'].map((title, position) => ({
   id: `list-${position + 1}`,
@@ -31,14 +32,22 @@ const cards = [
   },
 ]
 
-async function login(page: Page) {
+async function openLogin(page: Page) {
   await page.route('**/api/auth/login', (route) =>
     route.fulfill({ status: 200, json: { accessToken: 'kanban-token' } }),
   )
   await page.goto('/connexion')
+}
+
+async function submitLogin(page: Page) {
   await page.getByLabel('Email', { exact: true }).fill('alice@example.com')
   await page.getByLabel('Mot de passe', { exact: true }).fill('SecretAlice42!')
   await page.getByRole('button', { name: 'Se connecter', exact: true }).click()
+}
+
+async function login(page: Page) {
+  await openLogin(page)
+  await submitLogin(page)
 }
 
 function column(page: Page, title: string) {
@@ -230,34 +239,22 @@ test('un 401 des cartes expire la session et retire le tableau', async ({ page }
 test('une réponse tardive de la session précédente ne remplace pas les nouvelles cartes', async ({
   page,
 }) => {
-  let receiveRequest!: (route: Route) => void
-  const pending = new Promise<Route>((resolve) => {
-    receiveRequest = resolve
-  })
-  let attempts = 0
-  await page.route('**/api/lists/list-1/cards', async (route) => {
-    attempts += 1
-    if (attempts === 1) receiveRequest(route)
-    else
-      await route.fulfill({
-        status: 200,
-        json: [{ ...cards[1], title: 'Carte de la nouvelle session' }],
-      })
-  })
-  await login(page)
-  const route = await pending
+  await openLogin(page)
+  const pending = await deferNextResponse(page, '/api/lists/list-1/cards')
+  await submitLogin(page)
+  await expect.poll(pending.aborted).toBe(false)
   await expect(column(page, 'À lire').getByRole('status')).toHaveText('Chargement des cartes…')
-  const canceled = page.waitForEvent('requestfailed', {
-    predicate: (request) => request === route.request(),
-  })
   await page.getByRole('button', { name: 'Se déconnecter', exact: true }).click()
   await expect(page).toHaveURL(/\/connexion$/)
-  await login(page)
+  expect(await pending.aborted()).toBe(true)
+  await page.route('**/api/lists/list-1/cards', (route) =>
+    route.fulfill({ status: 200, json: [{ ...cards[1], title: 'Carte de la nouvelle session' }] }),
+  )
+  await submitLogin(page)
   await expect(column(page, 'À lire').getByRole('heading', { level: 3 })).toHaveText(
     'Carte de la nouvelle session',
   )
-  await route.fulfill({ status: 200, json: [{ ...cards[0], title: 'Ancienne carte privée' }] })
-  await canceled
+  await pending.respond([{ ...cards[0], title: 'Ancienne carte privée' }])
   await expect(page.getByRole('heading', { name: 'Ancienne carte privée', level: 3 })).toHaveCount(
     0,
   )

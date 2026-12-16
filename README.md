@@ -96,6 +96,42 @@ configuration incomplète, une clé JWT de moins de 32 caractères ou une base
 sans le préfixe `veille_test_`. Définir les variables dans le terminal dédié
 sans reprendre les accès du fichier `backend/.env` de développement.
 
+### Validation du frontend
+
+**PR et début de DEV** — Depuis `frontend/`, lancer les contrôles rapides sans
+navigateur ni backend. Vitest simule les appels à l’API et termine après un passage.
+
+    npm ci
+    npm run format:check
+    npm run lint:check
+    npm run security:audit
+    npm run test:coverage
+    npm run build
+
+Les commandes `format:check` et `lint:check` laissent les sources intactes.
+L’audit échoue dès le niveau élevé. Vitest exige **80 % par fichier** sur les
+lignes, les branches, les fonctions et les instructions. Le rapport se trouve
+dans `coverage/index.html`. Le build produit `dist/` et vérifie les types.
+
+**Pipeline PROD sur tag** — Avant la qualification en RE7, Playwright teste
+le build avec une API simulée sur Chromium, Firefox et WebKit. Pour reproduire
+cette étape, [installer les navigateurs](frontend/README.md#tests-navigateur)
+si nécessaire, libérer le port 4173 et ouvrir un terminal PowerShell dédié
+dans `frontend/` après le build.
+
+    $env:CI = '1'
+    $env:API_SMOKE_TEST = '0'
+    $env:PLAYWRIGHT_HTML_OPEN = 'never'
+    npm.cmd run test:e2e -- --retries=0 --trace=retain-on-failure --reporter=list,html
+
+Cette commande désactive les nouvelles tentatives pour repérer les échecs
+dès le premier passage. Ouvrir `playwright-report/index.html` pour les résultats
+et consulter `test-results/` pour les traces d’échec.
+
+Le test de l’API réelle est exclu sur les trois navigateurs. Sous Windows,
+WebKit exclut aussi deux tests de navigation au clavier. Le parcours avec l’API
+réelle et les tests de charge k6 sont prévus en RE7 avant la promotion en PROD.
+
 ### Environnements
 
 - DEV

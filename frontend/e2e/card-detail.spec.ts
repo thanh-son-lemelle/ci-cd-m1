@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import { test, expect, type Page, type Route } from '@playwright/test'
+import { deferNextResponse } from './defer-next-response'
 
 const lists = ['À lire', 'En cours'].map((title, position) => ({
   id: `list-${position + 1}`,
@@ -243,38 +244,27 @@ for (const stage of ['carte', 'listes']) {
     })
   }
 
+  const path = stage === 'carte' ? '/api/cards/card-1' : '/api/lists'
+  const staleTitle = stage === 'carte' ? 'Ancien détail privé' : 'Ancienne liste privée'
+  const staleData =
+    stage === 'carte' ? { ...card, title: staleTitle } : [{ ...lists[0], title: staleTitle }]
+
   test(`le retour pendant le chargement ${source} empêche une réponse tardive de rouvrir le détail`, async ({
     page,
   }) => {
     await login(page)
-    let receiveRequest!: (route: Route) => void
-    const pending = new Promise<Route>((resolve) => {
-      receiveRequest = resolve
-    })
-    let attempts = 0
-    await page.route(stage === 'carte' ? '**/api/cards/card-1' : '**/api/lists', async (route) => {
-      attempts += 1
-      if (attempts === 1) receiveRequest(route)
-      else await route.fulfill({ status: 200, json: lists })
-    })
+    const pending = await deferNextResponse(page, path)
     await page.getByRole('link', { name: 'Ressource à découvrir', exact: true }).click()
-    const route = await pending
+    await expect.poll(pending.aborted).toBe(false)
     await expect(page.getByRole('status')).toHaveText('Chargement de la carte…')
-    const canceled = page.waitForEvent('requestfailed', {
-      predicate: (request) => request === route.request(),
-    })
     await page.getByRole('link', { name: 'Retour au tableau', exact: true }).click()
     await expect(page).toHaveURL(/\/kanban$/)
     await expect(page.getByRole('heading', { level: 3 })).toHaveText('Ressource à découvrir')
-    await route.fulfill({
-      status: 200,
-      json: stage === 'carte' ? { ...card, title: 'Ancien détail privé' } : lists,
-    })
-    await canceled
+    expect(await pending.aborted()).toBe(true)
+    await pending.respond(staleData)
     await expect(page).toHaveURL(/\/kanban$/)
+    await expect(page.getByRole('heading', { level: 3 })).toHaveText('Ressource à découvrir')
     await expect(page.getByRole('heading', { level: 1, name: 'Détail de la carte' })).toHaveCount(0)
-    await expect(
-      page.getByRole('heading', { name: 'Ancien détail privé', exact: true }),
-    ).toHaveCount(0)
+    await expect(page.getByText(staleTitle, { exact: true })).toHaveCount(0)
   })
 }
