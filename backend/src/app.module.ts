@@ -7,6 +7,7 @@ import {
   createDatabaseOptions,
   environmentSchema,
 } from './database/database.config';
+import { HealthController } from './health.controller';
 import { IdentityModule } from './identity/identity.module';
 import { KanbanModule } from './kanban/kanban.module';
 @Module({
@@ -28,7 +29,7 @@ import { KanbanModule } from './kanban/kanban.module';
     IdentityModule,
     KanbanModule,
   ],
-  controllers: [],
+  controllers: [HealthController],
   providers: [
     {
       provide: APP_PIPE,
