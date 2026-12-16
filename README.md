@@ -67,21 +67,29 @@ annule l’exécution précédente de cette PR.
 5. **Références de déploiement** — Sur `main`, la CI enregistre les deux références
    `image@sha256:…` dans `images.env`. Sur tag Git, après les E2E et Playwright,
    elle ajoute la version aux images existantes et conserve les mêmes références.
+6. **[Bilan Google Chat](#bilan-google-chat)** — Sur `main` et sur tag, la CI
+   envoie un bilan en fin d’exécution, même si un contrôle ou une publication échoue.
 
 | Événement | Jobs de contrôle | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
 |---|---|---|---|---|
 | Pull request | 8 | 12 | Aucun | Non |
-| Push sur `main` | 9 | 14 | Intégration | Non |
-| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 14 | Intégration et E2E | Chromium, Firefox et WebKit |
+| Push sur `main` | 9 | 15 | Intégration | Non |
+| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 15 | Intégration et E2E | Chromium, Firefox et WebKit |
 
 Chaque audit npm analyse le `package-lock.json` de son application et bloque
 son build dès la détection d’une vulnérabilité élevée ou critique.
-**Les deux audits échouent actuellement.** Seuls les contrôles s’exécutent
-dans ce cas.
+**Les deux audits échouent actuellement.** Les deux builds restent donc
+bloqués. Le bilan s’exécute quand même sur `main` et sur tag.
 
-**Avant de pousser sur `main` ou de publier un tag**, créer `CI_DB_PASSWORD`,
-le seul secret de dépôt requis, dans **Settings → Secrets and variables → Actions → New repository secret**.
-Choisir un mot de passe réservé aux tests. Les PR ne reçoivent aucun secret de dépôt.
+**Avant de pousser sur `main` ou de publier un tag**, créer deux secrets de dépôt
+dans **Settings → Secrets and variables → Actions → New repository secret**.
+
+- `CI_DB_PASSWORD` — Choisir un mot de passe réservé aux tests PostgreSQL.
+- `GOOGLE_CHAT_WEBHOOK` — Créer un webhook entrant dans l’espace Google Chat
+  destiné aux bilans et copier son URL complète dans ce secret.
+
+Les PR, y compris celles issues d’un fork, ne reçoivent aucun secret de dépôt
+et n’envoient aucun bilan.
 
 Les jobs npm utilisent Node.js 24. Les jobs de test installent les dépendances
 avec `npm ci` et utilisent un cache npm par `package-lock.json`.
@@ -120,6 +128,37 @@ ou une version déjà attribuée à un autre digest bloque la promotion.
    fichier `images.env` de l’artefact `image-digests`, conservé **14 jours**.
 3. Lors de la publication d’un tag `vX.Y.Z` sur ce même commit, vérifier que
    les builds Docker sont ignorés et que chaque image conserve son digest.
+
+### Bilan Google Chat
+
+Le message indique le commit, la branche `main` ou le tag, le statut et la
+dernière étape réussie. Il contient des liens vers l’exécution et les artefacts
+disponibles (couverture API et Web, rapport Playwright sur tag, `image-digests`).
+Le job `notify` utilise `actions: read` pour identifier les jobs en échec,
+le dernier succès et les rapports. Si l’API GitHub est indisponible, il
+utilise les résultats transmis par le workflow.
+
+**Échec de livraison** — Le bilan distingue les étapes en échec, annulées,
+bloquées ou absentes. Une étape requise manquante fait échouer le bilan.
+Sur tag, par exemple, un échec de l’API bloque la version GHCR. Le bilan
+ignore les builds Docker, car le tag réutilise les images de `main`.
+
+**Échec de notification** — Si le secret manque ou si l’envoi échoue,
+le job `notify` échoue sans afficher l’URL du webhook. Les résultats des
+jobs précédents restent visibles dans **Actions**.
+
+**Validation locale** — Depuis la racine, dans un terminal PowerShell dédié
+avec Node.js 24, lancer les tests puis simuler cet échec de l’API. Les tests
+et l’aperçu JSON (`--dry-run`) ne nécessitent aucun secret et n’envoient
+aucun message.
+
+    node --test scripts/notify-google-chat.test.mjs
+    $env:CI_ENVIRONMENT = 'v1.2.3'
+    $env:CI_COMMIT = 'abc1234'
+    $env:CI_RUN_URL = 'https://example.org/actions/runs/42'
+    $env:CI_STATUS = 'failure'
+    $env:CI_RESULTS = '{"backend":{"result":"failure"},"frontend":{"result":"success"},"version":{"result":"skipped"}}'
+    node scripts/notify-google-chat.mjs --dry-run
 
 ### Validation du backend
 

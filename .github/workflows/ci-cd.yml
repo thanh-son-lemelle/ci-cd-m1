@@ -62,6 +62,8 @@ jobs:
     if: ${{ !cancelled() && needs.docker-api.result == 'success' && needs.docker-web.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs: &manifest
+      manifest_url: ${{ steps.manifest.outputs.artifact-url }}
     steps:
       - name: Enregistrer les images publiées par digest
         env:
@@ -77,6 +79,7 @@ jobs:
 
       - &save-images
         name: Conserver les références pour la promotion
+        id: manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-digests
@@ -94,6 +97,7 @@ jobs:
     permissions: *publish
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs: *manifest
     steps:
       - name: Se connecter à GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -134,3 +138,59 @@ jobs:
 
       - *summary
       - *save-images
+
+  notify:
+    name: 6. Bilan Google Chat
+    needs: [backend, frontend, docker-api, docker-web, digests, version]
+    if: >-
+      ${{ always() && github.event_name == 'push' && github.event.deleted != true
+          && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Identifier les échecs, le dernier succès et les rapports
+        id: diagnostics
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          gh api "$run/jobs?filter=latest&per_page=100" --jq '
+            .jobs | map(select(.status == "completed")) |
+            "failures=" + (map(select(.conclusion == "failure").name) | join(", ")),
+            "last_success=" + (map(select(.conclusion == "success")) | max_by(.completed_at).name // "")
+          ' >> "$GITHUB_OUTPUT"
+          gh api "$run/artifacts?per_page=100" --jq '
+            "reports=" + ([.artifacts[] | select(.expired == false) |
+              {key: .name, value: .id}] | from_entries | tojson)
+          ' >> "$GITHUB_OUTPUT"
+
+      - name: Envoyer le bilan sur Google Chat
+        env:
+          GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
+          CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          CI_COMMIT: ${{ github.sha }}
+          CI_ENVIRONMENT: ${{ github.ref_name }}
+          CI_STATUS: >-
+            ${{ contains(needs.*.result, 'failure') && 'failure'
+                || contains(needs.*.result, 'cancelled') && 'cancelled' || 'success' }}
+          CI_RESULTS: ${{ toJSON(needs) }}
+          CI_FAILURE_SUMMARY: ${{ steps.diagnostics.outputs.failures }}
+          CI_LAST_SUCCESS: ${{ steps.diagnostics.outputs.last_success }}
+          CI_REPORTS: ${{ steps.diagnostics.outputs.reports }}
+        run: node scripts/notify-google-chat.mjs
