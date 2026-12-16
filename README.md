@@ -59,12 +59,20 @@ annule l’exécution précédente de cette PR.
 3. **Playwright** — Sur tag, seul le succès du build Web est requis, même si
    l’API échoue. Playwright récupère `frontend/dist/` via l’artefact
    `frontend-dist`, conservé **1 jour**.
+4. **Docker** — Sur PR, chaque application vérifie son image après son propre
+   build, sans connexion à GHCR. Sur `main`, après réussite des deux CI,
+   [docker-image.yml](.github/workflows/docker-image.yml) publie les deux images
+   en parallèle. Chaque image utilise la cible `production` pour `linux/amd64`
+   et son propre cache Buildx.
+5. **Références de déploiement** — Sur `main`, la CI enregistre les deux références
+   `image@sha256:…` dans `images.env`. Sur tag Git, après les E2E et Playwright,
+   elle ajoute la version aux images existantes et conserve les mêmes références.
 
 | Événement | Jobs de contrôle | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
 |---|---|---|---|---|
-| Pull request | 8 | 10 | Aucun | Non |
-| Push sur `main` | 9 | 11 | Intégration | Non |
-| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 13 | Intégration et E2E | Chromium, Firefox et WebKit |
+| Pull request | 8 | 12 | Aucun | Non |
+| Push sur `main` | 9 | 14 | Intégration | Non |
+| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 14 | Intégration et E2E | Chromium, Firefox et WebKit |
 
 Chaque audit npm analyse le `package-lock.json` de son application et bloque
 son build dès la détection d’une vulnérabilité élevée ou critique.
@@ -75,16 +83,43 @@ dans ce cas.
 le seul secret de dépôt requis, dans **Settings → Secrets and variables → Actions → New repository secret**.
 Choisir un mot de passe réservé aux tests. Les PR ne reçoivent aucun secret de dépôt.
 
-Tous les jobs utilisent Node.js 24. Les jobs de test installent les dépendances
+Les jobs npm utilisent Node.js 24. Les jobs de test installent les dépendances
 avec `npm ci` et utilisent un cache npm par `package-lock.json`.
-Les permissions du `GITHUB_TOKEN` se limitent à `contents: read`.
+Les permissions du `GITHUB_TOKEN` se limitent par défaut à `contents: read`.
+Seuls les jobs de publication et de versionnement reçoivent `packages: write`
+et se connectent à GHCR avec `github.token`. Si un paquet existe déjà, vérifier que le dépôt
+peut y écrire dans **Package settings → Manage Actions access**.
+
 Dans l’onglet **Actions**, ouvrir une exécution pour télécharger les artefacts
 `backend-coverage`, `frontend-coverage` et, sur tag, `frontend-playwright-report`
 (rapport et traces d’échec). Ces rapports sont conservés **14 jours**,
 même en cas d’échec, sauf annulation.
 
 La CI exclut le parcours Kanban avec l’API réelle et la charge k6. Elle ne
-publie aucune image sur GHCR et ne déploie aucun environnement.
+déploie aucun environnement.
+
+### Images et versions sur GHCR
+
+Sur `main`, [docker/metadata-action](https://github.com/docker/metadata-action#typesha)
+génère le tag `sha-<SHA Git complet>` pour `ghcr.io/<propriétaire>/<dépôt>-api`
+et `ghcr.io/<propriétaire>/<dépôt>-frontend`. [docker/build-push-action](https://github.com/docker/build-push-action#outputs)
+publie chaque image directement et fournit son digest. Une relance réutilise
+les images déjà publiées pour ce commit. Aucun tag `latest` n’est créé.
+
+Attendre la publication des deux images avant de créer un tag Git `vX.Y.Z`
+sur le même commit. [Buildx](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
+ajoute ce tag aux images par digest, sans les reconstruire. Une image absente
+ou une version déjà attribuée à un autre digest bloque la promotion.
+
+**Vérifications à effectuer sur GitHub une fois les audits corrigés**
+
+1. Sur une PR, vérifier dans **Actions** les deux builds Docker et l’absence
+   d’archives Docker et de publication.
+2. Après fusion sur `main`, retrouver les deux tags `sha-<SHA complet>` dans
+   **Packages**. Comparer les digests à ceux du résumé de l’exécution et du
+   fichier `images.env` de l’artefact `image-digests`, conservé **14 jours**.
+3. Lors de la publication d’un tag `vX.Y.Z` sur ce même commit, vérifier que
+   les builds Docker sont ignorés et que chaque image conserve son digest.
 
 ### Validation du backend
 
@@ -294,8 +329,9 @@ le même nom. Construire chaque image une seule fois.
     docker build -t veille-frontend:local ./frontend
 
 Les modèles `deploy/*.env.example` référencent ces deux images locales.
-Pour promouvoir une version publiée, renseigner les mêmes références par
-digest dans `VEILLE_API_IMAGE` et `VEILLE_FRONTEND_IMAGE` sur les trois piles.
+Pour utiliser une version publiée, recopier uniquement les deux références
+`VEILLE_API_IMAGE` et `VEILLE_FRONTEND_IMAGE` de `images.env`, figées par
+`@sha256:…`, dans les fichiers privés `deploy/*.env` de DEV, RE7 et PROD.
 
 Git ignore les fichiers privés `deploy/*.env`. Générer un mot de passe
 PostgreSQL et une clé JWT distincts par environnement. Conserver ces fichiers

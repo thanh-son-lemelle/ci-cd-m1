@@ -146,3 +146,12 @@ jobs:
             frontend/test-results/
           if-no-files-found: warn
           retention-days: 14
+
+  docker:
+    name: 4. Docker
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && github.event_name == 'pull_request' }}
+    uses: ./.github/workflows/docker-image.yml
+    with:
+      image: frontend
+      context: frontend

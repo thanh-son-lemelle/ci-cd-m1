@@ -30,3 +30,107 @@ jobs:
     uses: ./.github/workflows/frontend-ci.yml
     with:
       playwright: ${{ github.ref_type == 'tag' }}
+
+  docker-api:
+    name: 4. Docker API
+    needs: [backend, frontend]
+    if: &on-main >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+          && github.event.deleted != true
+          && needs.backend.result == 'success' && needs.frontend.result == 'success' }}
+    permissions: &publish
+      contents: read
+      packages: write
+    uses: ./.github/workflows/docker-image.yml
+    with:
+      image: api
+      context: backend
+
+  docker-web:
+    name: 4. Docker Web
+    needs: [backend, frontend]
+    if: *on-main
+    permissions: *publish
+    uses: ./.github/workflows/docker-image.yml
+    with:
+      image: frontend
+      context: frontend
+
+  digests:
+    name: 5. Images de déploiement
+    needs: [docker-api, docker-web]
+    if: ${{ !cancelled() && needs.docker-api.result == 'success' && needs.docker-web.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enregistrer les images publiées par digest
+        env:
+          API_DIGEST: ${{ needs.docker-api.outputs.digest }}
+          WEB_DIGEST: ${{ needs.docker-web.outputs.digest }}
+        run: |
+          echo "VEILLE_API_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-api@${API_DIGEST:?}" > images.env
+          echo "VEILLE_FRONTEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-frontend@${WEB_DIGEST:?}" >> images.env
+
+      - &summary
+        name: Afficher les références dans le résumé
+        run: sed 's/^/    /' images.env >> "$GITHUB_STEP_SUMMARY"
+
+      - &save-images
+        name: Conserver les références pour la promotion
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digests
+          path: images.env
+          if-no-files-found: error
+          retention-days: 14
+
+  version:
+    name: 5. Version GHCR
+    needs: [backend, frontend]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag'
+          && github.event.deleted != true
+          && needs.backend.result == 'success' && needs.frontend.result == 'success' }}
+    permissions: *publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Se connecter à GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Ajouter la version aux images du commit sans les reconstruire
+        run: |
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{print .Manifest.Digest}}'
+          }
+
+          # Vérifier les deux images avant d'attribuer la version.
+          pending=()
+          for app in api frontend; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$app"
+            digest=$(digest_of "$image:sha-$GITHUB_SHA")
+            echo "VEILLE_${app^^}_IMAGE=$image@$digest" >> images.env
+
+            tag="$image:$GITHUB_REF_NAME"
+            if current=$(digest_of "$tag" 2>&1); then
+              [[ $current == "$digest" ]] || { echo "::error::Version déjà attribuée pour $tag"; exit 1; }
+            elif [[ $current == *"$tag: not found" ]]; then
+              pending+=("$image@$digest")
+            else
+              echo "$current" >&2
+              exit 1
+            fi
+          done
+
+          for source in "${pending[@]}"; do
+            tag="${source%@*}:$GITHUB_REF_NAME"
+            docker buildx imagetools create --prefer-index=false --tag "$tag" "$source"
+            [[ $(digest_of "$tag") == "${source#*@}" ]] || { echo "::error::Digest inattendu pour $tag"; exit 1; }
+          done
+
+      - *summary
+      - *save-images
