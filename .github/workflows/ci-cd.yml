@@ -155,18 +155,34 @@ jobs:
           retention-days: 14
 
   version:
-    name: 5. Version GHCR
+    name: 5. Vérifier RE7 et versionner les images GHCR
     needs: [backend, frontend]
     if: >-
       ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag'
           && github.event.deleted != true
           && needs.backend.result == 'success' && needs.frontend.result == 'success' }}
-    permissions: *publish
+    permissions:
+      contents: read
+      actions: read
+      packages: write
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       manifest_url: ${{ steps.manifest.outputs.artifact-url }}
     steps:
+      - name: Retrouver la preuve du déploiement RE7 du commit tagué
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORCED: ${{ github.event.forced }}
+        run: |
+          [[ "$FORCED" != true ]] || { echo "::error::Déplacement de tag interdit"; exit 1; }
+          run=$(gh run list --workflow ci-cd.yml --event push --branch re7 --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success") | .databaseId')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Aucune livraison RE7 validée pour ce commit"; exit 1; }
+          gh run download "$run" --name re7-deployment-proof --dir proof
+          echo "RE7_RUN=$run" >> "$GITHUB_ENV"
+
       - name: Se connecter à GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -174,7 +190,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Ajouter la version aux images du commit sans les reconstruire
+      - name: Comparer les digests à RE7 avant de publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           digest_of() {
             docker buildx imagetools inspect "$1" --format '{{print .Manifest.Digest}}'
@@ -197,6 +215,18 @@ jobs:
               exit 1
             fi
           done
+
+          for ref in "$GITHUB_REF" refs/heads/re7; do
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)
+            [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::$ref ne pointe plus sur le commit attendu"; exit 1; }
+          done
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RE7_RUN" --jq 'select(.conclusion == "success") | .run_attempt')
+          jq -e --arg attempt "$attempt" '
+            .target_environment == "re7" and .status == "success" and .commit_sha == env.GITHUB_SHA
+            and .deployment_run_id == env.RE7_RUN and .deployment_run_attempt == $attempt and $attempt != ""
+          ' proof/re7-proof.json >/dev/null || { echo "::error::Preuve RE7 invalide ou périmée"; exit 1; }
+          jq -r '"VEILLE_API_IMAGE=\(.backend_image)", "VEILLE_FRONTEND_IMAGE=\(.frontend_image)"' \
+            proof/re7-proof.json | cmp -s - images.env || { echo "::error::Images GHCR différentes de RE7"; exit 1; }
 
           for source in "${pending[@]}"; do
             tag="${source%@*}:$GITHUB_REF_NAME"
@@ -242,8 +272,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          branches=(main)
-          if [[ "$STAGE" == re7 ]]; then branches+=(re7); fi
+          branches=("$GITHUB_REF_NAME")
+          if [[ "$GITHUB_JOB" == deploy-re7 ]]; then branches+=(main); fi
           for branch in "${branches[@]}"; do
             head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$branch" --jq .object.sha)
             [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::La branche $branch a changé"; exit 1; }
@@ -396,9 +426,61 @@ jobs:
       - *proof
       - *save-proof
 
+  qualify-re7:
+    name: 9. RE7 - Tester le Kanban avec Playwright et l’API réelle
+    needs: deploy-re7
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Récupérer les tests du commit déployé
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Installer Playwright et Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+
+      - *check-head
+
+      - name: Connecter Playwright à RE7 par Tailscale et OIDC
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_PLAYWRIGHT_CLIENT_ID }}
+          audience: ${{ vars.TS_PLAYWRIGHT_AUDIENCE }}
+          tags: tag:veille-ci-playwright
+          version: '1.106.6'
+          log-mode: quiet
+
+      - name: Vérifier la persistance et la suppression des cartes avec Chromium
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://veille-t10:8082
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/re7.xml
+        run: npm run test:e2e:fullstack -- --reporter=junit --trace=off
+
+      - name: Conserver le rapport du parcours Kanban réussi
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: re7-playwright
+          path: frontend/test-results/re7.xml
+          if-no-files-found: error
+          retention-days: 14
+
   notify:
-    name: 9. Rapport GitHub et alerte Google Chat
-    needs: [backend, frontend, docker-api, docker-web, digests, version, deploy-dev, integration, promotion, deploy-re7]
+    name: 10. Rapport GitHub et alerte Google Chat
+    needs: [backend, frontend, docker-api, docker-web, digests, version, deploy-dev, integration, promotion, deploy-re7, qualify-re7]
     if: >-
       ${{ always() && github.event_name == 'push' && github.event.deleted != true
           && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/re7' || github.ref_type == 'tag') }}
@@ -429,7 +511,7 @@ jobs:
           ref=$GITHUB_REF_NAME
           case "$ref" in
             main) required="backend frontend docker-api docker-web digests deploy-dev integration" ;;
-            re7)  required="promotion deploy-re7" ;;
+            re7)  required="promotion deploy-re7 qualify-re7" ;;
             *)    required="backend frontend version"; ref="tag $ref" ;;
           esac
 
@@ -473,7 +555,8 @@ jobs:
               .artifacts[] | select(.expired == false)
               | select(.name == "backend-coverage" or .name == "frontend-coverage"
                 or .name == "frontend-playwright-report" or .name == "image-digests"
-                or .name == "dev-deployment-proof" or .name == "re7-deployment-proof")
+                or .name == "dev-deployment-proof" or .name == "re7-deployment-proof"
+                or .name == "re7-playwright")
               | "- [\(.name)](\($run)/artifacts/\(.id))"
             ' || echo "- [Artefacts de l’exécution]($run#artifacts)"
 
