@@ -52,12 +52,12 @@ annule l’exécution précédente de cette PR.
 
 1. **Contrôles** - Chaque application (`API` ou `Web`) lance en parallèle le
    formatage, le lint, les tests avec couverture et l’audit npm. L’API regroupe
-   les tests unitaires et HTTP et lance en parallèle les suites PostgreSQL prévues.
-   Sur PR, un job distinct valide la configuration Compose du serveur avec
+   les tests unitaires et HTTP. Sur tag, elle lance aussi les suites PostgreSQL
+   d’intégration et E2E. Sur PR, un job distinct valide Compose pour DEV et RE7 avec
    des valeurs fictives sans démarrer de conteneur.
 2. **Build** - Chaque build démarre dès que tous les contrôles de son application
-   ont réussi, y compris les suites PostgreSQL requises pour l’API. Le build Web vérifie
-   les types après la génération des déclarations Nuxt UI par Vite.
+   ont réussi. Le build Web vérifie les types après la génération des
+   déclarations Nuxt UI par Vite.
 3. **Playwright** - Sur tag, seul le succès du build Web est requis, même si
    l’API échoue. Playwright récupère `frontend/dist/` via l’artefact
    `frontend-dist`, conservé **1 jour**.
@@ -70,18 +70,21 @@ annule l’exécution précédente de cette PR.
    `image@sha256:…` dans `images.env` et crée les manifestes pour DEV et RE7.
    Sur tag Git, après les E2E et Playwright,
    elle ajoute la version aux images existantes et conserve les mêmes références.
-6. **[Déploiement DEV](#déploiement-dev-sur-ubuntu)** - Après fusion sur `main`,
-   la CI doit déployer les deux images par digest et vérifier la preuve du serveur.
-   Sur `re7`, la [promotion manuelle](#promotion-manuelle-vers-re7) contrôle
-   les manifestes et l’accès SSH sans modifier les conteneurs.
-7. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
+6. **[Déploiement DEV](#déploiement-sur-ubuntu)** - Sur `main`, la CI déploie les
+   deux images par digest, vérifie leur santé et enregistre la preuve DEV.
+7. **Intégration API** - Après validation de DEV, le job `integration` exécute
+   les tests du même commit sur une base PostgreSQL 17 temporaire. Un échec
+   bloque la promotion et laisse RE7 inchangée.
+8. **[Déploiement RE7](#promotion-manuelle-vers-re7)** - Le responsable avance
+   la branche `re7`. La CI vérifie la livraison DEV, puis déploie les mêmes images.
+9. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
    Après un push sur `main`, `re7` ou un tag de version, le job `notify` publie
    le rapport dans GitHub Actions et envoie une alerte, même en cas d’échec.
 
-| Événement | Contrôles API et Web | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
+| Événement | Contrôles API et Web avant build | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
 |---|---|---|---|---|
 | Pull request | 8 | 13 | Aucun | Non |
-| Push sur `main` | 9 | 16 | Intégration | Non |
+| Push sur `main` | 8 | 16 | Intégration après DEV | Non |
 | Push sur `re7` | 0 | 3 | Aucun | Non |
 | Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 15 | Intégration et E2E | Chromium, Firefox et WebKit |
 
@@ -112,7 +115,7 @@ Dans l’onglet **Actions**, ouvrir une exécution de la CI API et Web pour tél
 même en cas d’échec, sauf annulation.
 
 La CI exclut le parcours Kanban avec l’API réelle et la charge k6.
-Seul DEV est ciblé par le déploiement automatique. PROD reste hors périmètre.
+PROD reste hors périmètre.
 
 ### Images et versions sur GHCR
 
@@ -157,19 +160,19 @@ les pushs forcés sur cette branche. Dans PowerShell, mémoriser le SHA de
     $sha = git rev-parse refs/remotes/origin/main
     $sha
 
-Dans **Actions**, vérifier que la dernière exécution de **CI/CD** déclenchée par
-un push sur `main` pour ce SHA a réussi, preuve de déploiement DEV comprise. Pour promouvoir
-ce commit, faire avancer `re7` sans fusion, sans forcer et sans changer de branche locale.
+Dans **Actions**, vérifier que la dernière exécution de **CI/CD** sur `main`
+pour ce SHA a réussi, y compris le déploiement DEV et les tests d’intégration.
+Pour promouvoir ce commit, avancer `re7` en *fast-forward* sans changer de
+branche locale.
 
     if ($sha -cmatch '^[0-9a-f]{40}$') { git push origin "${sha}:refs/heads/re7" }
 
-La CI vérifie que le SHA est toujours en tête de `main` et de `re7`. Les
-deux manifestes doivent correspondre à la preuve DEV de la dernière tentative
-de `main`, qui doit avoir réussi. Ces contrôles conditionnent l’accès SSH RE7.
-La promotion réutilise les images existantes sans compilation, publication
-ni déploiement. Si `re7` pointe déjà sur ce SHA, un nouveau push ne déclenche
-rien. Après correction d’un incident, choisir **Re-run all jobs** dans
-l’exécution `re7` de **Actions** si `main` pointe toujours sur ce SHA.
+Le job `promotion` exige le succès de la dernière tentative sur `main` et compare
+les deux manifestes à sa preuve DEV. Le job `deploy-re7` vérifie que `main` et
+`re7` pointent toujours sur le SHA choisi. La VM exige que les deux images
+soient actives et saines en DEV avant de les déployer par digest en RE7.
+Dans **Actions**, comparer les deux digests de `re7-deployment-proof` à ceux
+de `dev-deployment-proof`.
 
 ### Accès SSH via Tailscale
 
@@ -196,43 +199,45 @@ Seuls les deux jobs SSH demandent `id-token: write`. Chaque runner rejoint
 le réseau privé avec une identité éphémère limitée à son tag
 (`tag:veille-ci-dev` ou `tag:veille-ci-re7`) et au port TCP 22 de la VM.
 Le compte `veille-deploy` doit répondre exactement `OK DEV` à `check-dev`
-et `OK RE7` à `check-re7`. Le job `deploy-dev` utilise l’environnement GitHub
-`dev` avec enregistrement du déploiement. Le contrôle RE7 conserve
-`deployment: false`. Les PR et les tags ignorent ces deux jobs.
+et `OK RE7` à `check-re7`. Les jobs `deploy-dev` et `deploy-re7` utilisent
+respectivement les environnements GitHub `dev` et `re7`. Les PR et les tags
+ignorent ces deux jobs.
 
-### Déploiement DEV sur Ubuntu
+### Déploiement sur Ubuntu
 
-Le job `deploy-dev` vérifie le SHA de `main`, le numéro de tentative et
-l’empreinte du manifeste avant d’ouvrir la connexion SSH. Il transmet à
-`deploy-dev` quatre valeurs hexadécimales sur l’entrée standard, dans
+Chaque job transmet à la commande SSH de son environnement (`deploy-dev` ou
+`deploy-re7`) quatre valeurs hexadécimales issues du manifeste validé, dans
 l’ordre du SHA Git, de la révision Compose et des digests API et frontend.
 
-- Sur la VM, la commande forcée existante `veille-ssh` autorise uniquement
-  la clé DEV associée au tag Tailscale DEV. Elle lance une unité temporaire
-  nommée `veille-dev` avec `systemd-run`. Une coupure SSH laisse la migration
-  en cours se terminer. Une deuxième exécution simultanée est refusée.
+- Sur la VM, la clé SSH et le tag Tailscale doivent correspondre à l’environnement.
+  La commande `veille-ssh` lance avec `systemd-run` une unité temporaire
+  `veille-dev` ou `veille-re7`. Une coupure SSH laisse la migration se terminer.
+  Un verrou commun empêche DEV de changer pendant la promotion RE7.
   Le compte SSH reste hors du groupe Docker.
 - L’administrateur installe les fichiers [de base](deploy/compose.yaml) et
   [de surcharge](deploy/compose.server.yaml) en LF dans
   `/opt/veille-techno/releases/<config_revision>/`, sous le contrôle de root.
-  Répéter cette installation si les fichiers changent. Les secrets restent
-  dans `/etc/veille-techno/dev.env`.
-- La VM vérifie la configuration, le volume `veille-dev_postgres_data` et
-  la révision des images téléchargées par digest. Elle sauvegarde la base
-  dans `/var/lib/veille-techno/backups/`, puis vérifie la tête de `main`
-  avant et après la migration TypeORM. La migration s’exécute une seule fois
-  par tentative, séparément des redémarrages de l’API.
+  Répéter cette installation si les fichiers changent. Chaque environnement
+  a ses propres secrets dans `/etc/veille-techno/dev.env` ou `/etc/veille-techno/re7.env`.
+- Au premier déploiement RE7, Compose crée la base et son volume
+  `veille-re7_postgres_data`, distinct de `veille-dev_postgres_data`.
+  La VM vérifie le volume et la révision des images, puis sauvegarde la base
+  dans `/var/lib/veille-techno/backups/`. Elle vérifie la tête des branches
+  concernées avant et après la migration TypeORM. La migration s’exécute une
+  fois par tentative, séparément des redémarrages de l’API.
 - Compose remplace l’API puis le frontend avec `--no-deps --wait` en conservant
   PostgreSQL. Après vérification du volume, de la page web et de `/api/health`,
-  GitHub compare les deux images actives et leur santé au manifeste. Le run
-  conserve `dev-proof.json` dans `dev-deployment-proof` pendant **14 jours**.
+  GitHub compare les deux images actives et leur santé au manifeste.
+  Le frontend RE7 reste accessible uniquement sur `127.0.0.1:8082` dans la VM.
+  GitHub conserve `dev-proof.json` et `re7-proof.json` pendant **14 jours**.
+  La preuve RE7 identifie les deux exécutions, celle de DEV et celle de RE7.
 
-Si la VM est indisponible ou que la connexion est coupée, vérifier sur Ubuntu
-`systemctl status veille-dev` et `sudo journalctl -u veille-dev`. L’unité
-disparaît une fois terminée. Attendre la fin de toute migration, contrôler
-les conteneurs et corriger la cause de l’échec. Si le SHA est toujours en tête
-de `main`, choisir **Re-run all jobs** pour régénérer les manifestes.
-Une livraison DEV réussie ne fait pas avancer `re7`.
+En cas de coupure, consulter `sudo journalctl -u veille-re7` sur Ubuntu
+(`veille-dev` pour DEV). Attendre la fin de la migration, contrôler les
+conteneurs et corriger la cause de l’échec. Un push du même SHA ne déclenche
+aucune exécution. Dans **Actions**, choisir **Re-run all jobs** sur la branche
+concernée si le SHA est toujours en tête de `main` et, pour RE7, de `re7`.
+Si les artefacts DEV ont expiré, relancer d’abord `main`.
 
 ### Rapport GitHub et alerte Google Chat
 
@@ -240,7 +245,7 @@ Dans **Actions**, ouvrir l’exécution puis **Summary**. Le job `notify` écrit
 dans `GITHUB_STEP_SUMMARY` le SHA, le titre, l’auteur et la description éventuelle
 du commit, les résultats des jobs et les diagnostics. Le résumé affiche aussi
 les digests et les liens vers les artefacts disponibles (couvertures API et Web,
-rapport Playwright, `image-digests` et preuve `dev-deployment-proof` sur `main`).
+rapport Playwright, `image-digests`, `dev-deployment-proof` ou `re7-deployment-proof`).
 Si l’API GitHub est indisponible, le rapport reprend les résultats des jobs
 requis pour la branche ou le tag à partir de `needs`. Une étape requise
 absente ou bloquée empêche d’annoncer un succès.
@@ -390,8 +395,8 @@ Pour arrêter la pile en conservant les données, lancer
 `docker compose -f compose.local.yaml down`. Ajouter `-v` pour supprimer
 aussi le volume de test et les comptes créés.
 
-**Qualification en RE7** - Dans un autre terminal, définir `E2E_BASE_URL`
-avec l’URL du frontend déployé en RE7 et lancer `npm run test:e2e:fullstack`
+**Qualification en RE7** - Sur la VM, définir `E2E_BASE_URL`
+à `http://127.0.0.1:8082` et lancer `npm run test:e2e:fullstack`
 depuis `frontend/` avant la charge k6. Le test écrit en base. Ne jamais le
 lancer en production.
 
