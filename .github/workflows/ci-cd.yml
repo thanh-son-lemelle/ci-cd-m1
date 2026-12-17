@@ -19,10 +19,10 @@ jobs:
     if: &build-apps github.event.deleted != true && github.ref != 'refs/heads/re7'
     uses: ./.github/workflows/backend-ci.yml
     with:
-      integration: ${{ github.event_name == 'push' }}
+      integration: ${{ github.ref_type == 'tag' }}
       e2e: ${{ github.ref_type == 'tag' }}
     secrets:
-      CI_DB_PASSWORD: ${{ github.event_name == 'push' && secrets.CI_DB_PASSWORD || '' }}
+      CI_DB_PASSWORD: ${{ github.ref_type == 'tag' && secrets.CI_DB_PASSWORD || '' }}
 
   frontend:
     name: Web
@@ -32,7 +32,7 @@ jobs:
       playwright: ${{ github.ref_type == 'tag' }}
 
   check-deploy:
-    name: 1. Contrôles - Configuration Docker Compose DEV
+    name: 1. Contrôles - Docker Compose DEV et RE7
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -50,7 +50,9 @@ jobs:
           VEILLE_FRONTEND_IMAGE: frontend:test
           VEILLE_DB_PASSWORD: test-only
           VEILLE_JWT_SECRET: test-only-never-used-outside-this-check
-        run: docker compose -f deploy/compose.yaml -f deploy/compose.server.yaml config --quiet
+        run: |
+          docker compose -f deploy/compose.yaml -f deploy/compose.server.yaml config --quiet
+          VEILLE_ENV=re7 VEILLE_HTTP_PORT=8082 docker compose -f deploy/compose.yaml -f deploy/compose.server.yaml config --quiet
 
   docker-api:
     name: 4. Docker API
@@ -213,7 +215,7 @@ jobs:
           && github.event.deleted != true && needs.digests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    permissions: &ssh-permissions
+    permissions:
       contents: read
       id-token: write
     environment: dev
@@ -258,7 +260,7 @@ jobs:
           log-mode: quiet
 
       - &ssh
-        name: ${{ env.STAGE == 'dev' && 'Vérifier SSH et déployer le manifeste DEV' || 'Vérifier la clé du serveur et la réponse SSH' }}
+        name: Vérifier SSH et déployer les images du manifeste
         shell: bash
         env:
           DEPLOY_HOST: ${{ vars.DEPLOY_HOST }}
@@ -282,30 +284,43 @@ jobs:
           reply=$(ssh "${target[@]}" "check-$STAGE")
           [[ "$reply" == "OK ${STAGE^^}" ]] || { echo "::error::Réponse SSH inattendue"; exit 1; }
           echo "Accès SSH ${STAGE^^} vérifié"
-          if [[ "$STAGE" == dev ]]; then
-            jq -r '[.commit_sha, .config_revision, (.backend_image, .frontend_image | split(":")[-1])] | join(" ")' \
-              dev-manifest.json | ssh "${target[@]}" deploy-dev > "$RUNNER_TEMP/dev-images"
-          fi
+          jq -r '[.commit_sha, .config_revision, (.backend_image, .frontend_image | split(":")[-1])] | join(" ")' \
+            "$STAGE-manifest.json" | ssh "${target[@]}" "deploy-$STAGE" > "$RUNNER_TEMP/images"
 
-      - name: Comparer les images actives au manifeste et enregistrer la preuve DEV
+      - &proof
+        name: Comparer les images actives au manifeste et enregistrer la preuve
         run: |
-          jq -r '.backend_image, .frontend_image | . + " healthy"' dev-manifest.json | cmp -s - "$RUNNER_TEMP/dev-images" || {
-            echo "::error::Images DEV absentes, non saines ou différentes du manifeste"; exit 1
+          jq -r '.backend_image, .frontend_image | . + " healthy"' "$STAGE-manifest.json" | cmp -s - "$RUNNER_TEMP/images" || {
+            echo "::error::Images ${STAGE^^} absentes, non saines ou différentes du manifeste"; exit 1
           }
           jq '. + {verified_at: (now | todateiso8601), status: "success",
-            checks: ["postgres", "volume", "migration", "api", "frontend", "http", "digests"]}' \
-            dev-manifest.json > dev-proof.json
-          jq -r '"### DEV vérifiée le \(.verified_at)\n\nCommit \(.commit_sha)\n\nContrôles réussis - \(.checks | join(", "))"' \
-            dev-proof.json >> "$GITHUB_STEP_SUMMARY"
+            checks: ["postgres", "volume", "migration", "api", "frontend", "http", "digests"]}
+            | if env.STAGE == "re7" then . + {
+                deployment_run_id: env.GITHUB_RUN_ID, deployment_run_attempt: env.GITHUB_RUN_ATTEMPT,
+                re7_verification_url: "\(env.GITHUB_SERVER_URL)/\(env.GITHUB_REPOSITORY)/actions/runs/\(env.GITHUB_RUN_ID)"
+              } else . end' "$STAGE-manifest.json" > "$STAGE-proof.json"
+          jq -r '"### \(.target_environment | ascii_upcase) vérifiée le \(.verified_at)\n\nCommit \(.commit_sha)\n\nContrôles réussis - \(.checks | join(", "))"' \
+            "$STAGE-proof.json" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Conserver la preuve DEV vérifiée
+      - &save-proof
+        name: Conserver la preuve de déploiement
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dev-deployment-proof
-          path: dev-proof.json
+          name: ${{ env.STAGE }}-deployment-proof
+          path: ${{ env.STAGE }}-proof.json
           if-no-files-found: error
           overwrite: true
           retention-days: 14
+
+  integration:
+    name: 7. Intégration API après DEV
+    needs: deploy-dev
+    if: ${{ !cancelled() && needs.deploy-dev.result == 'success' }}
+    uses: ./.github/workflows/postgres-tests.yml
+    with:
+      suite: integration
+    secrets:
+      CI_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
 
   promotion:
     name: RE7 - Valider la livraison DEV
@@ -318,6 +333,7 @@ jobs:
       actions: read
     outputs:
       main_run_url: ${{ steps.source.outputs.main_run_url }}
+      manifest: ${{ steps.source.outputs.manifest }}
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -328,45 +344,61 @@ jobs:
           FORCED: ${{ github.event.forced }}
         run: |
           [[ "$FORCED" != true ]] || { echo "::error::Avance forcée de re7 interdite"; exit 1; }
-          run=$(gh run list --workflow ci-cd.yml --event push --branch main --commit "$GITHUB_SHA" \
-            --limit 1 --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success") | .databaseId')
-          [[ "$run" =~ ^[1-9][0-9]*$ ]] || { echo "::error::CI de main non validée pour ce commit"; exit 1; }
+          read -r run attempt < <(gh run list --workflow ci-cd.yml --event push --branch main --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId,attempt,conclusion --jq '.[0] | select(.conclusion == "success") | "\(.databaseId) \(.attempt)"') || {
+            echo "::error::CI de main non validée pour ce commit"; exit 1
+          }
           echo "main_run_url=$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run" >> "$GITHUB_OUTPUT"
           gh run download "$run" --name image-digests
           gh run download "$run" --name dev-deployment-proof
-          attempt=$(gh api "repos/$GH_REPO/actions/runs/$run" --jq 'select(.conclusion == "success") | .run_attempt')
           jq -es --arg run "$run" --arg sha "$GITHUB_SHA" --arg attempt "$attempt" '
             length == 3 and .[0].target_environment == "dev" and .[1].target_environment == "re7"
             and .[0].run_attempt == $attempt and .[2].status == "success"
             and (.[2] | del(.verified_at, .status, .checks)) == .[0]
             and .[0].git_ref == "refs/heads/main" and .[0].commit_sha == $sha and .[0].run_id == $run
+            and (.[0].config_revision | test("^[0-9a-f]{64}$"))
             and (.[0].backend_image | test("^ghcr[.]io/\(env.GH_REPO)-api@sha256:[0-9a-f]{64}$"))
             and (.[0].frontend_image | test("^ghcr[.]io/\(env.GH_REPO)-frontend@sha256:[0-9a-f]{64}$"))
             and (.[0] | del(.target_environment)) == (.[1] | del(.target_environment))
           ' dev-manifest.json re7-manifest.json dev-proof.json > /dev/null || {
             echo "::error::Manifestes ou preuve DEV incompatibles avec la dernière tentative réussie"; exit 1
           }
+          echo "manifest=$(jq -c . re7-manifest.json)" >> "$GITHUB_OUTPUT"
           jq -r '.backend_image, .frontend_image | "    \(.)"' re7-manifest.json >> "$GITHUB_STEP_SUMMARY"
 
-  ssh-re7:
-    name: RE7 - Vérifier SSH via Tailscale
+  deploy-re7:
+    name: 8. RE7 - Déployer et vérifier les images
     needs: [promotion]
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: *ssh-permissions
-    environment:
-      name: re7
-      deployment: false
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    environment: re7
     env:
       STAGE: re7
     steps:
+      - name: Vérifier que la livraison DEV validée reste la dernière tentative réussie
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ needs.promotion.outputs.manifest }}
+        run: |
+          printf '%s\n' "$MANIFEST" > re7-manifest.json
+          run=$(jq -er .run_id re7-manifest.json)
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq 'select(.conclusion == "success") | .run_attempt')
+          jq -e --arg attempt "$attempt" '.run_attempt == $attempt and .commit_sha == env.GITHUB_SHA' re7-manifest.json >/dev/null || {
+            echo "::error::Livraison DEV modifiée. Relancer tous les jobs de re7."; exit 1
+          }
       - *check-head
       - *tailscale
       - *ssh
+      - *proof
+      - *save-proof
 
   notify:
-    name: 7. Rapport GitHub et alerte Google Chat
-    needs: [backend, frontend, docker-api, docker-web, digests, version, deploy-dev, promotion, ssh-re7]
+    name: 9. Rapport GitHub et alerte Google Chat
+    needs: [backend, frontend, docker-api, docker-web, digests, version, deploy-dev, integration, promotion, deploy-re7]
     if: >-
       ${{ always() && github.event_name == 'push' && github.event.deleted != true
           && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/re7' || github.ref_type == 'tag') }}
@@ -396,8 +428,8 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           ref=$GITHUB_REF_NAME
           case "$ref" in
-            main) required="backend frontend docker-api docker-web digests deploy-dev" ;;
-            re7)  required="promotion ssh-re7" ;;
+            main) required="backend frontend docker-api docker-web digests deploy-dev integration" ;;
+            re7)  required="promotion deploy-re7" ;;
             *)    required="backend frontend version"; ref="tag $ref" ;;
           esac
 
@@ -441,7 +473,7 @@ jobs:
               .artifacts[] | select(.expired == false)
               | select(.name == "backend-coverage" or .name == "frontend-coverage"
                 or .name == "frontend-playwright-report" or .name == "image-digests"
-                or .name == "dev-deployment-proof")
+                or .name == "dev-deployment-proof" or .name == "re7-deployment-proof")
               | "- [\(.name)](\($run)/artifacts/\(.id))"
             ' || echo "- [Artefacts de l’exécution]($run#artifacts)"
 
