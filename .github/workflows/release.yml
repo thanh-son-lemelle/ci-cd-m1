@@ -1,0 +1,112 @@
+name: Version - Attribuer le tag Git aux images de RE7
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: version-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: 1. Vérifier RE7 et versionner les images GHCR
+    if: github.event.deleted != true
+    permissions:
+      contents: read
+      actions: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Retrouver la preuve du déploiement RE7 du commit tagué
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORCED: ${{ github.event.forced }}
+        run: |
+          [[ "$FORCED" != true ]] || { echo "::error::Déplacement de tag interdit"; exit 1; }
+          run=$(gh run list --workflow re7.yml --event push --branch re7 --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success") | .databaseId')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]] || { echo "::error::Aucune livraison RE7 validée pour ce commit"; exit 1; }
+          gh run download "$run" --name re7-deployment-proof --dir proof
+          echo "RE7_RUN=$run" >> "$GITHUB_ENV"
+
+      - name: Se connecter à GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Comparer les digests à RE7 avant de publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest_of() {
+            docker buildx imagetools inspect "$1" --format '{{print .Manifest.Digest}}'
+          }
+
+          # Vérifier les deux images avant d'attribuer la version.
+          pending=()
+          for app in api frontend; do
+            image="ghcr.io/${GITHUB_REPOSITORY,,}-$app"
+            digest=$(digest_of "$image:sha-$GITHUB_SHA")
+            echo "VEILLE_${app^^}_IMAGE=$image@$digest" >> images.env
+
+            tag="$image:$GITHUB_REF_NAME"
+            if current=$(digest_of "$tag" 2>&1); then
+              [[ $current == "$digest" ]] || { echo "::error::Version déjà attribuée pour $tag"; exit 1; }
+            elif [[ $current == *"$tag: not found" ]]; then
+              pending+=("$image@$digest")
+            else
+              echo "$current" >&2
+              exit 1
+            fi
+          done
+
+          for ref in "$GITHUB_REF" refs/heads/re7; do
+            head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)
+            [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::$ref ne pointe plus sur le commit attendu"; exit 1; }
+          done
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RE7_RUN" --jq 'select(.conclusion == "success") | .run_attempt')
+          jq -e --arg attempt "$attempt" '
+            .target_environment == "re7" and .status == "success" and .commit_sha == env.GITHUB_SHA
+            and .deployment_run_id == env.RE7_RUN and .deployment_run_attempt == $attempt and $attempt != ""
+          ' proof/re7-proof.json >/dev/null || { echo "::error::Preuve RE7 invalide ou périmée"; exit 1; }
+          jq -r '"VEILLE_API_IMAGE=\(.backend_image)", "VEILLE_FRONTEND_IMAGE=\(.frontend_image)"' \
+            proof/re7-proof.json | cmp -s - images.env || { echo "::error::Images GHCR différentes de RE7"; exit 1; }
+
+          for source in "${pending[@]}"; do
+            tag="${source%@*}:$GITHUB_REF_NAME"
+            docker buildx imagetools create --prefer-index=false --tag "$tag" "$source"
+            [[ $(digest_of "$tag") == "${source#*@}" ]] || { echo "::error::Digest inattendu pour $tag"; exit 1; }
+          done
+
+      - name: Afficher les références dans le résumé
+        run: sed 's/^/    /' images.env >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Conserver les références versionnées
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digests
+          overwrite: true
+          path: images.env
+          if-no-files-found: error
+          retention-days: 14
+
+  notify:
+    name: 2. Rapport
+    needs: [version]
+    if: always() && !github.event.deleted
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/notify.yml
+    with:
+      results: ${{ toJSON(needs) }}
+    secrets:
+      GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}

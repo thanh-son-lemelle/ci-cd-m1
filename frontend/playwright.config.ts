@@ -12,7 +12,10 @@ import { defineConfig, devices } from '@playwright/test'
  */
 export default defineConfig({
   testDir: './e2e',
-  testIgnore: '**/e2e/fullstack/**',
+  testIgnore: [
+    '**/e2e/fullstack/**',
+    ...(process.env.API_SMOKE_TEST === '1' ? [] : ['**/e2e/api.spec.ts']),
+  ],
   /* Maximum time one test can run for. */
   timeout: 30 * 1000,
   expect: {

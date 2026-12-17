@@ -2,7 +2,8 @@ import process from 'node:process'
 import { defineConfig, devices } from '@playwright/test'
 
 export default defineConfig({
-  testDir: './e2e/fullstack',
+  testDir: './e2e',
+  testMatch: ['**/e2e/fullstack/**/*.spec.ts', '**/e2e/api.spec.ts'],
   forbidOnly: true,
   retries: 0,
   workers: 1,
