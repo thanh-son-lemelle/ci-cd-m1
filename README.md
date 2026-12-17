@@ -45,7 +45,7 @@ Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` 
 
 ### Intégration continue avec GitHub Actions
 
-À la racine du dépôt, [ci-cd.yml](.github/workflows/ci-cd.yml) appelle en
+Sur PR, `main` et tag de version, [ci-cd.yml](.github/workflows/ci-cd.yml) appelle en
 parallèle [backend-ci.yml](.github/workflows/backend-ci.yml) et
 [frontend-ci.yml](.github/workflows/frontend-ci.yml). Une mise à jour de PR
 annule l’exécution précédente de cette PR.
@@ -65,31 +65,36 @@ annule l’exécution précédente de cette PR.
    en parallèle. Chaque image utilise la cible `production` pour `linux/amd64`
    et son propre cache Buildx.
 5. **Références de déploiement** - Sur `main`, la CI enregistre les deux références
-   `image@sha256:…` dans `images.env`. Sur tag Git, après les E2E et Playwright,
+   `image@sha256:…` dans `images.env` et crée les manifestes pour DEV et RE7.
+   Sur tag Git, après les E2E et Playwright,
    elle ajoute la version aux images existantes et conserve les mêmes références.
-6. **[Bilan Google Chat](#bilan-google-chat)** - Sur `main` et sur tag, la CI
-   envoie un bilan en fin d’exécution, même si un contrôle ou une publication échoue.
+6. **[Accès SSH via Tailscale](#accès-ssh-via-tailscale)** - Sur `main`, la CI
+   vérifie l’accès DEV après la création des manifestes. Le contrôle SSH RE7
+   est réservé à une [promotion manuelle](#promotion-manuelle-vers-re7).
+7. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
+   Après un push sur `main`, `re7` ou un tag de version, le job `notify` publie
+   le rapport dans GitHub Actions et envoie une alerte, même en cas d’échec.
 
-| Événement | Jobs de contrôle | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
+| Événement | Contrôles API et Web | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
 |---|---|---|---|---|
 | Pull request | 8 | 12 | Aucun | Non |
-| Push sur `main` | 9 | 15 | Intégration | Non |
+| Push sur `main` | 9 | 16 | Intégration | Non |
+| Push sur `re7` | 0 | 3 | Aucun | Non |
 | Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 15 | Intégration et E2E | Chromium, Firefox et WebKit |
 
 Chaque audit npm analyse le `package-lock.json` de son application et bloque
 son build dès la détection d’une vulnérabilité élevée ou critique.
 Les alertes faibles ou modérées restent visibles sans bloquer le build.
-En cas d’échec, le bilan s’exécute quand même sur `main` et sur tag.
 
-**Avant de pousser sur `main` ou de publier un tag**, créer deux secrets de dépôt
+**Avant la première livraison**, créer deux secrets de dépôt
 dans **Settings → Secrets and variables → Actions → New repository secret**.
 
 - `CI_DB_PASSWORD` - Choisir un mot de passe réservé aux tests PostgreSQL.
 - `GOOGLE_CHAT_WEBHOOK` - Créer un webhook entrant dans l’espace Google Chat
-  destiné aux bilans et copier son URL complète dans ce secret.
+  destiné aux alertes et copier son URL complète dans ce secret.
 
 Les PR, y compris celles issues d’un fork, ne reçoivent aucun secret de dépôt
-et n’envoient aucun bilan.
+et ignorent le job `notify`.
 
 Les jobs npm utilisent Node.js 24. Les jobs de test installent les dépendances
 avec `npm ci` et utilisent un cache npm par `package-lock.json`.
@@ -98,7 +103,7 @@ Seuls les jobs de publication et de versionnement reçoivent `packages: write`
 et se connectent à GHCR avec `github.token`. Si un paquet existe déjà, vérifier que le dépôt
 peut y écrire dans **Package settings → Manage Actions access**.
 
-Dans l’onglet **Actions**, ouvrir une exécution pour télécharger les artefacts
+Dans l’onglet **Actions**, ouvrir une exécution de la CI API et Web pour télécharger les artefacts
 `backend-coverage`, `frontend-coverage` et, sur tag, `frontend-playwright-report`
 (rapport et traces d’échec). Ces rapports sont conservés **14 jours**,
 même en cas d’échec, sauf annulation.
@@ -129,50 +134,91 @@ ou une version déjà attribuée à un autre digest bloque la promotion.
 3. Lors de la publication d’un tag `vX.Y.Z` sur ce même commit, vérifier que
    les builds Docker sont ignorés et que chaque image conserve son digest.
 
-### Bilan Google Chat
+Sur `main`, le job `digests` de [ci-cd.yml](.github/workflows/ci-cd.yml)
+vérifie les deux digests GHCR et génère directement `images.env`,
+`dev-manifest.json` et `re7-manifest.json`. Seul le champ `target_environment`
+diffère entre les deux manifestes. Le commit, les images, l’exécution GitHub
+Actions et l’empreinte de `deploy/compose.yaml` sont identiques.
+Sur tag, l’artefact `image-digests` contient uniquement `images.env`.
 
-Le message indique la branche `main` ou le tag, le statut, la dernière étape
-réussie et le commit testé (SHA, titre, auteur Git et description si présente).
-Sur `main`, il liste les autres commits apportés par le push avec leur SHA court
-et leur titre. Sur tag, il liste uniquement les commits apportés par la dernière
-fusion dans l’historique principal, même si le tag pointe sur un commit ultérieur.
-La liste est absente si aucun commit ne correspond. Les textes très longs
-sont abrégés pour laisser la place aux diagnostics et aux liens.
+### Promotion manuelle vers RE7
 
-Le bilan contient des liens vers l’exécution et les artefacts
-disponibles (couverture API et Web, rapport Playwright sur tag, `image-digests`).
-Le job `notify` utilise `actions: read` pour identifier les jobs en échec,
-le dernier succès et les rapports. Si l’API GitHub est indisponible, il
-utilise les résultats transmis par le workflow.
+Le responsable de la livraison décide quand avancer `re7`. GitHub bloque
+les pushs forcés sur cette branche. Dans PowerShell, mémoriser le SHA de
+`main` pour promouvoir exactement le commit vérifié.
 
-**Échec de livraison** - Le bilan distingue les étapes en échec, annulées,
-bloquées ou absentes. Une étape requise manquante fait échouer le bilan.
-Sur tag, par exemple, un échec de l’API bloque la version GHCR. Le bilan
-ignore les builds Docker, car le tag réutilise les images de `main`.
+    git fetch origin main
+    $sha = git rev-parse refs/remotes/origin/main
+    $sha
 
-**Échec de notification** - Si le secret manque ou si l’envoi échoue,
-le job `notify` échoue sans afficher l’URL du webhook. Les résultats des
-jobs précédents restent visibles dans **Actions**.
+Dans **Actions**, vérifier que la dernière exécution de **CI/CD** déclenchée par
+un push sur `main` pour ce SHA a réussi, contrôle SSH DEV inclus. Pour promouvoir
+ce commit, faire avancer `re7` sans fusion, sans forcer et sans changer de branche locale.
 
-**Validation locale** - Depuis la racine, dans un terminal PowerShell dédié
-avec Node.js 24, lancer les tests puis simuler cet échec de l’API. Les tests
-et l’aperçu JSON (`--dry-run`) ne nécessitent aucun secret et n’envoient
-aucun message.
+    if ($sha -cmatch '^[0-9a-f]{40}$') { git push origin "${sha}:refs/heads/re7" }
 
-    node --test scripts/notify-google-chat.test.mjs
-    $env:CI_ENVIRONMENT = 'v1.2.3'
-    $env:CI_COMMIT = git rev-parse HEAD
-    $env:CI_COMMIT_TITLE = git log -1 --format=%s
-    $env:CI_COMMIT_AUTHOR = git log -1 --format=%an
-    $env:CI_COMMIT_BODY = (git log -1 --format=%b) -join "`n"
-    $fusion = git log -1 --first-parent --merges --format=%H
-    if ($fusion) {
-        $env:CI_COMMITS = (git log --no-merges --reverse --format="%h %s" "$fusion^1..$fusion") -join "`n"
-    }
-    $env:CI_RUN_URL = 'https://example.org/actions/runs/42'
-    $env:CI_STATUS = 'failure'
-    $env:CI_RESULTS = '{"backend":{"result":"failure"},"frontend":{"result":"success"},"version":{"result":"skipped"}}'
-    node scripts/notify-google-chat.mjs --dry-run
+La CI vérifie que le SHA est toujours en tête de `main` et de `re7`, que
+l’exécution DEV a réussi et que son artefact `image-digests` est disponible
+avec deux manifestes cohérents. Ces contrôles conditionnent l’accès SSH RE7.
+La promotion réutilise les images existantes sans compilation, publication
+ni déploiement. Si `re7` pointe déjà sur ce SHA, un nouveau push ne déclenche
+rien. Après correction d’un incident, choisir **Re-run all jobs** dans
+l’exécution `re7` de **Actions** si `main` pointe toujours sur ce SHA.
+
+### Accès SSH via Tailscale
+
+Dans **Settings → Environments**, limiter chaque environnement à sa seule
+branche autorisée. Dans **Tailscale → Trust credentials**, exiger
+`event_name=push` et les conditions OIDC suivantes sur l’identité correspondante.
+
+| Environnement | Branche | `ref` | `workflow_ref` |
+|---|---|---|---|
+| `dev` | `main` | `refs/heads/main` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/main` |
+| `re7` | `re7` | `refs/heads/re7` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/re7` |
+
+Configurer les variables et le secret dans chaque environnement GitHub.
+
+| Nom | Type | Valeur |
+|---|---|---|
+| `TS_OAUTH_CLIENT_ID` | Variable | Client ID de l’identité OIDC Tailscale de l’environnement |
+| `TS_AUDIENCE` | Variable | Audience de cette même identité |
+| `DEPLOY_HOST` | Variable | IPv4 Tailscale de la VM |
+| `DEPLOY_KNOWN_HOSTS` | Variable | Ligne `<IPv4> ssh-ed25519 <clé publique du serveur>` après vérification de l’empreinte |
+| `DEPLOY_SSH_KEY` | Secret | Clé privée dédiée à cet environnement, distincte de la clé d’administration |
+
+Seuls les deux jobs SSH demandent `id-token: write`. Chaque runner rejoint
+le réseau privé avec une identité éphémère limitée à son tag
+(`tag:veille-ci-dev` ou `tag:veille-ci-re7`) et au port TCP 22 de la VM.
+Le compte `veille-deploy` doit répondre exactement `OK DEV` à `check-dev`
+et `OK RE7` à `check-re7`. Ces contrôles vérifient l’accès SSH sans lancer
+Docker ni enregistrer de déploiement GitHub (`deployment: false`).
+Les PR et les tags ignorent ces deux jobs.
+
+### Rapport GitHub et alerte Google Chat
+
+Dans **Actions**, ouvrir l’exécution puis **Summary**. Le job `notify` écrit
+dans `GITHUB_STEP_SUMMARY` le SHA, le titre, l’auteur et la description éventuelle
+du commit, les résultats des jobs et les diagnostics. Le résumé affiche aussi
+les digests et les liens vers les artefacts disponibles (couvertures API et Web,
+rapport Playwright et `image-digests`).
+Si l’API GitHub est indisponible, le rapport reprend les résultats des jobs
+requis pour la branche ou le tag à partir de `needs`. Une étape requise
+absente ou bloquée empêche d’annoncer un succès.
+
+Le job prépare l’alerte avec `jq` et l’envoie avec `curl` via `GOOGLE_CHAT_WEBHOOK`.
+Le message indique la branche ou le tag, le statut de la livraison, le SHA court,
+le titre, l’auteur, le dernier succès et les échecs éventuels. Le lien ouvre
+l’exécution GitHub. Si l’envoi échoue, le job `notify` échoue et le rapport
+reste consultable dans **Summary**.
+
+**Vérifications lors des prochaines exécutions**
+
+1. Sur une PR, vérifier que le job `notify` est ignoré et qu’aucune alerte ne part.
+2. Sur `main` et `re7`, suivre le lien de l’alerte et comparer les commits du
+   résumé avec ceux du push. Sur `re7`, vérifier aussi le lien vers l’exécution
+   DEV lorsque la CI a identifié la version source.
+3. Sur un tag, vérifier que la liste des commits se limite à la dernière fusion.
+4. En cas d’échec, retrouver dans le résumé le job signalé par l’alerte.
 
 ### Validation du backend
 
