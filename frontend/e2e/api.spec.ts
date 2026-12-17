@@ -1,4 +1,3 @@
-import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { test, expect } from '@playwright/test'
 import { build } from 'vite'
@@ -6,9 +5,6 @@ import { build } from 'vite'
 type ApiWindow = typeof window & { SmokeApi: typeof import('../src/api') }
 
 test.describe('real API through the frontend proxy', () => {
-  // eslint-disable-next-line playwright/no-skipped-test -- This integration test requires an opt-in backend.
-  test.skip(process.env.API_SMOKE_TEST !== '1', 'Set API_SMOKE_TEST=1 with the backend running')
-
   let clientBundle: string
 
   test.beforeAll(async () => {

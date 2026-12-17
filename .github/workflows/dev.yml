@@ -1,0 +1,177 @@
+name: DEV - Construire, tester et déployer
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: livraison-dev
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: 1. Contrôles rapides
+    if: github.event.deleted != true
+    uses: ./.github/workflows/pre-build.yml
+
+  api:
+    name: 2. Build API
+    needs: checks
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/build.yml
+    with:
+      image: api
+
+  web:
+    name: 2. Build Web
+    needs: checks
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/build.yml
+    with:
+      image: frontend
+
+  tests:
+    name: 3. Tests après build
+    needs: [api, web]
+    uses: ./.github/workflows/post-build.yml
+
+  publish:
+    name: 4. Publier sur GHCR et préparer les manifestes
+    needs: [api, web, tests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      manifest: ${{ steps.generate.outputs.manifest }}
+    steps:
+      - name: Récupérer la configuration de déploiement
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer les images construites avant les tests
+        if: needs.api.outputs.existing_digest == '' || needs.web.outputs.existing_digest == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: docker-*
+          merge-multiple: true
+
+      - name: Se connecter à GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Publier les images du commit sans les reconstruire
+        env:
+          API_DIGEST: ${{ needs.api.outputs.existing_digest }}
+          WEB_DIGEST: ${{ needs.web.outputs.existing_digest }}
+        run: |
+          set -euo pipefail
+          for app in api frontend; do
+            tag="ghcr.io/$GITHUB_REPOSITORY-$app:sha-$GITHUB_SHA"
+            digest=$API_DIGEST
+            if [[ "$app" == frontend ]]; then digest=$WEB_DIGEST; fi
+            if [[ -z "$digest" ]]; then
+              docker load --input "$app.tar"
+              docker push "$tag"
+            fi
+            current=$(docker buildx imagetools inspect "$tag" --format '{{print .Manifest.Digest}}')
+            [[ -z "$digest" || "$digest" == "$current" ]] || { echo "::error::Image $app modifiée"; exit 1; }
+            if [[ "$app" == api ]]; then
+              echo "API_DIGEST=$current" >> "$GITHUB_ENV"
+            else
+              echo "WEB_DIGEST=$current" >> "$GITHUB_ENV"
+            fi
+          done
+
+      - name: Générer les références et les manifestes DEV et RE7
+        id: generate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main &&
+             $GITHUB_REPOSITORY == thanh-son-lemelle/ci-cd-m1 ]] ||
+            { echo "::error::Origine de la livraison invalide"; exit 1; }
+          [[ $GITHUB_SHA =~ ^[0-9a-f]{40}$ && $GITHUB_RUN_ID =~ ^[1-9][0-9]*$ &&
+             $GITHUB_RUN_ATTEMPT =~ ^[1-9][0-9]*$ ]] ||
+            { echo "::error::Commit ou exécution invalide"; exit 1; }
+          for digest in "$API_DIGEST" "$WEB_DIGEST"; do
+            [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::Digest GHCR invalide"; exit 1; }
+          done
+
+          api="ghcr.io/$GITHUB_REPOSITORY-api@$API_DIGEST"
+          web="ghcr.io/$GITHUB_REPOSITORY-frontend@$WEB_DIGEST"
+          revision=$(cat deploy/compose.yaml deploy/compose.server.yaml | sed 's/\r$//' | sha256sum | cut -d' ' -f1)
+          printf 'VEILLE_API_IMAGE=%s\nVEILLE_FRONTEND_IMAGE=%s\n' "$api" "$web" > images.env
+
+          for stage in dev re7; do
+            cat > "$stage-manifest.json" <<EOF
+          {
+            "schema_version": 1,
+            "commit_sha": "$GITHUB_SHA",
+            "git_ref": "$GITHUB_REF",
+            "run_id": "$GITHUB_RUN_ID",
+            "run_attempt": "$GITHUB_RUN_ATTEMPT",
+            "run_url": "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID",
+            "backend_image": "$api",
+            "frontend_image": "$web",
+            "config_revision": "$revision",
+            "re7_verification_url": null,
+            "target_environment": "$stage"
+          }
+          EOF
+          done
+          echo "manifest=$(jq -c . dev-manifest.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Afficher les références dans le résumé
+        run: sed 's/^/    /' images.env >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Conserver les références pour la promotion
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digests
+          overwrite: true
+          path: |
+            images.env
+            dev-manifest.json
+            re7-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+
+  deploy:
+    name: DEV
+    needs: publish
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      stage: dev
+      manifest: ${{ needs.publish.outputs.manifest }}
+    secrets:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+
+  notify:
+    name: 6. Rapport
+    needs: [checks, api, web, tests, publish, deploy]
+    if: always() && !github.event.deleted
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/notify.yml
+    with:
+      results: ${{ toJSON(needs) }}
+    secrets:
+      GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}

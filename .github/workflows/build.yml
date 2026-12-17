@@ -1,0 +1,110 @@
+name: Compiler et construire une image
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        type: string
+        required: true
+    outputs:
+      existing_digest:
+        value: ${{ jobs.image.outputs.existing_digest }}
+
+jobs:
+  image:
+    name: ${{ inputs.image == 'api' && 'NestJS et image Docker' || 'Vue, typage et image Docker' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      existing_digest: ${{ steps.existing.outputs.digest }}
+    env:
+      DEV: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Préparer le tag du commit et les labels OCI
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}-${{ inputs.image }}
+          tags: type=sha,format=long
+          flavor: latest=false
+
+      - name: Se connecter à GHCR
+        if: env.DEV == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Retrouver l’image déjà publiée en cas de relance
+        id: existing
+        if: env.DEV == 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tags }}
+          APP: ${{ inputs.image }}
+        run: |
+          if digest=$(docker buildx imagetools inspect "$TAG" --format '{{print .Manifest.Digest}}' 2>&1); then
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+            if [[ "$APP" == frontend ]]; then
+              docker pull "${TAG%:*}@$digest"
+              docker tag "${TAG%:*}@$digest" "$TAG"
+            fi
+          elif [[ $digest != *"$TAG: not found" ]]; then
+            echo "$digest" >&2
+            exit 1
+          fi
+
+      - name: Configurer Docker Buildx
+        if: ${{ !steps.existing.outputs.digest }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Construire l’image de production
+        id: build
+        if: ${{ !steps.existing.outputs.digest }}
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: 'false'
+        with:
+          context: "{{defaultContext}}:${{ inputs.image == 'api' && 'backend' || 'frontend' }}"
+          target: production
+          platforms: linux/amd64
+          load: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=${{ inputs.image }}
+          cache-to: type=gha,mode=max,scope=${{ inputs.image }}
+
+      - name: Extraire le build Vue de l’image Nginx
+        if: inputs.image == 'frontend'
+        env:
+          TAG: ${{ steps.meta.outputs.tags }}
+        run: |
+          id=$(docker create "$TAG")
+          docker cp "$id:/usr/share/nginx/html" dist
+          docker rm "$id"
+          test -s dist/index.html
+
+      - name: Transmettre le frontend à Playwright
+        if: inputs.image == 'frontend'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: frontend-dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Exporter l’image avant les tests
+        if: &export-image env.DEV == 'true' && !steps.existing.outputs.digest
+        env:
+          TAG: ${{ steps.meta.outputs.tags }}
+        run: docker save "$TAG" -o "${{ inputs.image }}.tar"
+
+      - name: Transmettre l’image au job de publication
+        if: *export-image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: docker-${{ inputs.image }}
+          path: ${{ inputs.image }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1

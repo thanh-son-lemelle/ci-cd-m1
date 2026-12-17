@@ -6,9 +6,6 @@ on:
       suite:
         type: string
         required: true
-    secrets:
-      CI_DB_PASSWORD:
-        required: true
 
 permissions:
   contents: read
@@ -20,15 +17,17 @@ jobs:
     timeout-minutes: 15
     env:
       DB_DATABASE: ${{ inputs.suite == 'e2e' && 'veille_test_e2e' || 'veille_test_backend' }}
+      # Valeur de test propre au service local de ce job, sans secret du dépôt.
+      DB_PASSWORD: test-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.suite }}
       TEST_SUITE: ${{ inputs.suite }}
     services:
       postgres:
         image: postgres:17-alpine
         env:
           POSTGRES_DB: ${{ env.DB_DATABASE }}
-          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+          POSTGRES_PASSWORD: ${{ env.DB_PASSWORD }}
         ports:
-          - 5432:5432
+          - 127.0.0.1:5432:5432
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
           --health-interval 5s
@@ -67,7 +66,6 @@ jobs:
           DB_HOST: 127.0.0.1
           DB_PORT: 5432
           DB_USERNAME: postgres
-          DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
         run: |
           JWT_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
           echo "::add-mask::$JWT_SECRET"

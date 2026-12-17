@@ -122,30 +122,45 @@ npx --no-install playwright show-report                       # Rapport HTML
 
 Sans `CI`, les navigateurs sont visibles. Playwright démarre Vite sur le port 5173 ou réutilise le serveur présent, y compris Docker : vérifier qu'il sert le code attendu. Aucun build préalable requis.
 
-L'API est simulée, sauf dans `e2e/api.spec.ts`, ignoré par défaut. Rapports : `playwright-report/` ; traces éventuelles : `test-results/`.
+Par défaut, `npm run test:e2e` sélectionne les tests avec API simulée.
+Les rapports se trouvent dans `playwright-report/` et les traces dans `test-results/`.
 
 ### Sans fenêtre, comme en CI
 
-Faire `npm run build` et libérer le port 4173. Playwright gère ensuite le serveur preview.
+Sur une PR et sur `main`, la CI extrait le build de l’image Web dans l’artefact
+`frontend-dist`. Playwright teste ce build sur Chromium, Firefox et WebKit
+en parallèle des deux suites PostgreSQL de l’API. Pour reproduire la suite
+Web localement, lancer `npm run build` et libérer le port 4173.
+Playwright démarre le serveur de prévisualisation.
 
 ```sh
-CI=1 npm run test:e2e                         # Bash / Git Bash
+CI=1 API_SMOKE_TEST=0 PLAYWRIGHT_HTML_OPEN=never npm run test:e2e -- --retries=0 --trace=retain-on-failure --reporter=list,html
 ```
 
 ```powershell
-# PowerShell
-$previousCI = $env:CI
-try {
-    $env:CI = '1'
-    npm run test:e2e
-} finally {
-    $env:CI = $previousCI
-}
+# Dans un terminal PowerShell dédié
+$env:CI = '1'
+$env:API_SMOKE_TEST = '0'
+$env:PLAYWRIGHT_HTML_OPEN = 'never'
+npm.cmd run test:e2e -- --retries=0 --trace=retain-on-failure --reporter=list,html
 ```
 
 ### Avec le backend réel
 
-Démarrer le backend et vérifier `API_PROXY_TARGET`. Ce test contrôle les erreurs HTTP 400 et 401 via le proxy.
+Après le déploiement RE7, Chromium vérifie les erreurs HTTP 400 et 401 via
+le proxy, puis la persistance et la suppression d’une carte Kanban. Pour
+reproduire ces deux tests, démarrer la [pile locale](../README.md#parcours-kanban-avec-lapi-réelle)
+puis lancer depuis `frontend/` la commande suivante.
+
+```sh
+npm run test:e2e:fullstack
+```
+
+Cette suite cible par défaut `http://127.0.0.1:5173` et accepte `E2E_BASE_URL`
+pour la recette. Elle crée un compte et ne doit jamais cibler la production.
+
+Pour tester uniquement les erreurs HTTP via Vite, démarrer le backend
+et vérifier `API_PROXY_TARGET`.
 
 ```sh
 # Bash / Git Bash
@@ -163,6 +178,6 @@ try {
 }
 ```
 
-Le [workflow historique](.github/workflows/ci.yml) est inactif dans le monorepo.
-La section [Validation du frontend](../README.md#validation-du-frontend) décrit
-les contrôles de PR et de DEV ainsi que la suite Playwright prévue sur tag.
+La section [Validation du frontend](../README.md#validation-du-frontend)
+détaille les contrôles de PR et de DEV. Le tag de version utilise la
+qualification RE7 sans relancer Playwright.

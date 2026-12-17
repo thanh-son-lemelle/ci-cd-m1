@@ -45,115 +45,76 @@ Démarrer PostgreSQL et créer la base locale si nécessaire. Si `backend/.env` 
 
 ### Intégration continue avec GitHub Actions
 
-Sur PR, `main` et tag de version, [ci-cd.yml](.github/workflows/ci-cd.yml) appelle en
-parallèle [backend-ci.yml](.github/workflows/backend-ci.yml) et
-[frontend-ci.yml](.github/workflows/frontend-ci.yml). Une mise à jour de PR
-annule l’exécution précédente de cette PR.
+Chaque événement ouvre son propre graphe dans **Actions**. Une phase attend
+la réussite de la précédente. Les contrôles d’une même phase peuvent tourner
+en parallèle. Le rapport de livraison s’exécute aussi en cas d’échec.
 
-1. **Contrôles** - Chaque application (`API` ou `Web`) lance en parallèle le
-   formatage, le lint, les tests avec couverture et l’audit npm. L’API regroupe
-   les tests unitaires et HTTP. Sur tag, elle lance aussi les suites PostgreSQL
-   d’intégration et E2E. Sur PR, un job distinct valide Compose pour DEV et RE7 avec
-   des valeurs fictives sans démarrer de conteneur.
-2. **Build** - Chaque build démarre dès que tous les contrôles de son application
-   ont réussi. Le build Web vérifie les types après la génération des
-   déclarations Nuxt UI par Vite.
-3. **Playwright** - Sur tag, seul le succès du build Web est requis, même si
-   l’API échoue. Playwright récupère `frontend/dist/` via l’artefact
-   `frontend-dist`, conservé **1 jour**.
-4. **Docker** - Sur PR, chaque application vérifie son image après son propre
-   build, sans connexion à GHCR. Sur `main`, après réussite des deux CI,
-   [docker-image.yml](.github/workflows/docker-image.yml) publie les deux images
-   en parallèle. Chaque image utilise la cible `production` pour `linux/amd64`
-   et son propre cache Buildx.
-5. **Références de déploiement** - Sur `main`, la CI enregistre les deux références
-   `image@sha256:…` dans `images.env` et crée les manifestes pour DEV et RE7.
-   Sur tag Git, après les E2E et Playwright,
-   elle ajoute la version aux images existantes et conserve les mêmes références.
-6. **[Déploiement DEV](#déploiement-sur-ubuntu)** - Sur `main`, la CI déploie les
-   deux images par digest, vérifie leur santé et enregistre la preuve DEV.
-7. **Intégration API** - Après validation de DEV, le job `integration` exécute
-   les tests du même commit sur une base PostgreSQL 17 temporaire. Un échec
-   bloque la promotion et laisse RE7 inchangée.
-8. **[Déploiement RE7](#promotion-manuelle-vers-re7)** - Le responsable avance
-   la branche `re7`. La CI vérifie la livraison DEV, puis déploie les mêmes images.
-9. **[Qualification RE7](#qualification-automatique-en-re7)** - Après le déploiement,
-   Playwright vérifie dans Chromium la persistance et la suppression des cartes
-   avec l’API réelle.
-10. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
-   Après un push sur `main`, `re7` ou un tag de version, le job `notify` publie
-   le rapport dans GitHub Actions et envoie une alerte, même en cas d’échec.
+| Événement | Workflow | Résultat attendu |
+|---|---|---|
+| Pull request | [PR](.github/workflows/pull-request.yml) | Valider le changement sans publier ni déployer |
+| Push sur `main` | [DEV](.github/workflows/dev.yml) | Publier et déployer les deux images après les tests |
+| Avance manuelle de `re7` | [RE7](.github/workflows/re7.yml) | Qualifier les mêmes images sur la VM |
+| Tag `vX.Y.Z` | [Version](.github/workflows/release.yml) | Ajouter la version aux images qualifiées sans les reconstruire |
 
-| Événement | Contrôles API et Web avant build | Total maximal de jobs | Tests API avec PostgreSQL 17 | Playwright avec API simulée |
-|---|---|---|---|---|
-| Pull request | 8 | 13 | Aucun | Non |
-| Push sur `main` | 8 | 16 | Intégration après DEV | Non |
-| Push sur `re7` | 0 | 4 | Aucun | Non |
-| Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 15 | Intégration et E2E | Chromium, Firefox et WebKit |
+| Phase | PR et DEV | RE7 |
+|---|---|---|
+| 1. Contrôles rapides | Formatage, lint, tests unitaires avec couverture, audits npm et validation Compose | Vérifier le succès de DEV pour le SHA promu |
+| 2. Build ou récupération | Compiler NestJS et Vue avec typage dans les deux Dockerfiles | Récupérer les manifestes et la preuve DEV |
+| 3. Tests après build | Intégration et E2E API sur PostgreSQL 17, Playwright sur trois navigateurs avec API simulée | Comparer les digests GHCR et les preuves de la même tentative |
+| 4. Déploiement | DEV uniquement, publier sur GHCR et déployer via SSH | Déployer les deux références immuables via SSH |
+| 5. Contrôles après déploiement | DEV uniquement, valider la santé remontée par la VM et les digests | Mêmes contrôles, puis erreurs HTTP et parcours Kanban contre l’API réelle |
+| 6. Rapport | DEV uniquement, publier le bilan GitHub et avertir Google Chat | Publier le bilan avec le lien vers DEV |
 
-Chaque audit npm analyse le `package-lock.json` de son application et bloque
-son build dès la détection d’une vulnérabilité élevée ou critique.
-Les alertes faibles ou modérées restent visibles sans bloquer le build.
+Les PR s’arrêtent après la phase 3. Un nouveau push sur la PR annule la
+validation précédente. Elles n’utilisent ni clé SSH, ni secret de dépôt,
+ni connexion Tailscale. Les livraisons sont sérialisées par environnement
+et une nouvelle exécution ne coupe pas le déploiement en cours. PROD reste
+hors périmètre.
 
-**Avant la première livraison**, créer deux secrets de dépôt
-dans **Settings → Secrets and variables → Actions → New repository secret**.
+Les jobs de [contrôles rapides](.github/workflows/pre-build.yml) utilisent
+Node.js 24. Un audit npm bloque les deux builds à partir d’une vulnérabilité
+de gravité élevée. Le [build](.github/workflows/build.yml) produit les images
+`linux/amd64` et extrait de Nginx les fichiers servis à Playwright.
+Les [tests après build](.github/workflows/post-build.yml) utilisent
+`frontend-dist` et deux [services PostgreSQL temporaires](.github/workflows/postgres-tests.yml).
+Les suites Jest utilisent le code du commit. Les contrôles sur l’API déployée
+sont décrits dans [Qualification automatique en RE7](#qualification-automatique-en-re7).
 
-- `CI_DB_PASSWORD` - Choisir un mot de passe réservé aux tests PostgreSQL.
-- `GOOGLE_CHAT_WEBHOOK` - Créer un webhook entrant dans l’espace Google Chat
-  destiné aux alertes et copier son URL complète dans ce secret.
-
-Les PR, y compris celles issues d’un fork, ne reçoivent aucun secret de dépôt
-et ignorent le job `notify`.
-
-Les jobs npm utilisent Node.js 24. Les jobs de test installent les dépendances
-avec `npm ci` et utilisent un cache npm par `package-lock.json`.
-Les permissions du `GITHUB_TOKEN` se limitent par défaut à `contents: read`.
-Seuls les jobs de publication et de versionnement reçoivent `packages: write`
-et se connectent à GHCR avec `github.token`. Si un paquet existe déjà, vérifier que le dépôt
-peut y écrire dans **Package settings → Manage Actions access**.
-
-Dans l’onglet **Actions**, ouvrir une exécution de la CI API et Web pour télécharger les artefacts
-`backend-coverage`, `frontend-coverage` et, sur tag, `frontend-playwright-report`
-(rapport et traces d’échec). Ces rapports sont conservés **14 jours**,
-même en cas d’échec, sauf annulation.
-
-Seuls les pushs sur `re7` exécutent le parcours Kanban avec l’API réelle.
-PROD reste hors périmètre.
+Les artefacts `backend-coverage`, `frontend-coverage` et
+`frontend-playwright-report` restent disponibles 14 jours. Le frontend compilé
+et les archives Docker temporaires sont conservés un jour. Une PR ne publie
+aucune archive Docker. Les secrets GitHub requis sont `GOOGLE_CHAT_WEBHOOK`
+au niveau du dépôt et `DEPLOY_SSH_KEY` dans chaque environnement de déploiement.
 
 ### Images et versions sur GHCR
 
 Sur `main`, [docker/metadata-action](https://github.com/docker/metadata-action#typesha)
-génère le tag `sha-<SHA Git complet>` pour `ghcr.io/<propriétaire>/<dépôt>-api`
-et `ghcr.io/<propriétaire>/<dépôt>-frontend`. [docker/build-push-action](https://github.com/docker/build-push-action#outputs)
-publie chaque image directement et fournit son digest. Une relance réutilise
-les images déjà publiées pour ce commit. Aucun tag `latest` n’est créé.
+attribue le tag `sha-<SHA Git complet>` aux images API et Web.
+[docker/build-push-action](https://github.com/docker/build-push-action) charge
+chaque image sur son runner de build. Les archives `docker-api` et
+`docker-frontend` permettent de [transmettre ces images entre jobs](https://docs.docker.com/build/ci/github-actions/share-image-jobs/).
+Après les trois suites de tests, le job `publish` utilise `docker load` et
+`docker push`, puis relève les digests sur GHCR. Une relance réutilise les
+images déjà publiées. Aucun tag `latest` n’est créé.
 
-Attendre la réussite du déploiement et de la qualification RE7 avant de créer un tag Git `vX.Y.Z`
-sur le commit déployé. Le job `version` vérifie que le tag et la branche
-`re7` pointent sur ce commit. Les deux digests GHCR doivent correspondre à
-la preuve de la dernière tentative RE7 réussie pour ce SHA. Une preuve absente
-ou expirée bloque la publication. [Buildx](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
-ajoute la version sans reconstruire les images ni réattribuer un tag existant.
+Seuls les jobs de publication et de versionnement disposent de `packages: write`.
+Si un paquet existe déjà, vérifier les droits du dépôt dans
+**Package settings → Manage Actions access**.
 
-**Vérifications à effectuer sur GitHub**
-
-1. Sur une PR, vérifier dans **Actions** les deux builds Docker et l’absence
-   d’archives Docker et de publication.
-2. Après fusion sur `main`, retrouver les deux tags `sha-<SHA complet>` dans
-   **Packages**. Comparer les digests à ceux du résumé de l’exécution et du
-   fichier `images.env` de l’artefact `image-digests`, conservé **14 jours**.
-3. Après la promotion, comparer `images.env` du tag `vX.Y.Z` à `re7-proof.json`
-   du déploiement RE7 et vérifier que les builds Docker sont ignorés.
-
-Sur `main`, le job `digests` de [ci-cd.yml](.github/workflows/ci-cd.yml)
-vérifie les deux digests GHCR et génère directement `images.env`,
+Dans **Actions**, ouvrir l’artefact `image-digests` de DEV, conservé 14 jours.
+Il contient les deux références `image@sha256:…` dans `images.env`,
 `dev-manifest.json` et `re7-manifest.json`. Seul le champ `target_environment`
-diffère entre les deux manifestes. Le commit, les images, l’exécution GitHub
-Actions et la révision de configuration sont identiques. Le champ `config_revision`
-contient le SHA-256 de [compose.yaml](deploy/compose.yaml) puis de
-[compose.server.yaml](deploy/compose.server.yaml) concaténés dans cet ordre,
-avec les fins de ligne normalisées en LF.
-Sur tag, l’artefact `image-digests` contient uniquement `images.env`.
+diffère entre les deux manifestes. Le SHA, les images, le run, la tentative
+et la révision Compose sont identiques. La révision est le SHA-256 de
+[compose.yaml](deploy/compose.yaml) puis [compose.server.yaml](deploy/compose.server.yaml)
+concaténés en LF.
+
+Attendre la réussite de RE7 avant de créer le tag Git `vX.Y.Z` sur ce commit.
+Le workflow Version vérifie la tête de `re7`, la dernière tentative de
+`re7.yml` et sa preuve, puis compare les deux digests avant d’attribuer la
+version. Une preuve absente ou expirée bloque la publication. La version
+existante d’une autre image est refusée. Comparer `images.env` de l’artefact
+`image-digests` du tag à `re7-proof.json`. Le tag ne déclenche aucun déploiement.
 
 ### Promotion manuelle vers RE7
 
@@ -165,21 +126,29 @@ les pushs forcés sur cette branche. Dans PowerShell, mémoriser le SHA de
     $sha = git rev-parse refs/remotes/origin/main
     $sha
 
-Dans **Actions**, vérifier que la dernière exécution de **CI/CD** sur `main`
-pour ce SHA a réussi, y compris le déploiement DEV et les tests d’intégration.
+Dans **Actions**, vérifier que la dernière exécution de **DEV** sur `main`
+pour ce SHA a réussi, y compris les contrôles après déploiement.
 Pour promouvoir ce commit, avancer `re7` en *fast-forward* sans changer de
 branche locale.
 
     if ($sha -cmatch '^[0-9a-f]{40}$') { git push origin "${sha}:refs/heads/re7" }
 
-Le job `promotion` exige le succès de la dernière tentative sur `main` et compare
-les deux manifestes à sa preuve DEV. Le job `deploy-re7` vérifie que `main` et
-`re7` pointent toujours sur le SHA choisi. La VM exige que les deux images
+RE7 retrouve la dernière exécution de `dev.yml` sur `main` pour ce SHA et
+compare les manifestes, la preuve DEV et les deux digests GHCR. Avant la
+connexion, [le déploiement partagé](.github/workflows/deploy.yml) vérifie que
+`main` et `re7` pointent toujours sur le SHA choisi. La VM exige que les deux images
 soient actives et saines en DEV avant de les déployer par digest en RE7.
 Dans **Actions**, comparer les deux digests de `re7-deployment-proof` à ceux
 de `dev-deployment-proof`.
 
 ### Accès SSH via Tailscale
+
+**Migration des trois identités OIDC.** Après validation de la PR et avant la
+fusion, mettre à jour le champ `workflow_ref` des identités DEV, RE7 et
+Playwright dans **Settings → Trust credentials**. Conserver les sujets, les
+audiences, les tags et les autres conditions. Ce champ identifie le workflow
+appelant, même lorsque celui-ci utilise `deploy.yml`. Les deux identités RE7
+emploient la même valeur de `workflow_ref` et gardent leurs sujets distincts.
 
 Dans **Settings → Environments**, limiter chaque environnement à sa seule
 branche autorisée. Dans **Tailscale → Trust credentials**, exiger
@@ -187,8 +156,8 @@ branche autorisée. Dans **Tailscale → Trust credentials**, exiger
 
 | Environnement | Branche | `ref` | `workflow_ref` |
 |---|---|---|---|
-| `dev` | `main` | `refs/heads/main` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/main` |
-| `re7` | `re7` | `refs/heads/re7` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/re7` |
+| `dev` | `main` | `refs/heads/main` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/dev.yml@refs/heads/main` |
+| `re7` | `re7` | `refs/heads/re7` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/re7.yml@refs/heads/re7` |
 
 Configurer les variables et le secret dans chaque environnement GitHub.
 
@@ -204,9 +173,8 @@ Les deux jobs SSH demandent `id-token: write`. Chaque runner de déploiement rej
 le réseau privé avec une identité éphémère limitée à son tag
 (`tag:veille-ci-dev` ou `tag:veille-ci-re7`) et au port TCP 22 de la VM.
 Le compte `veille-deploy` doit répondre exactement `OK DEV` à `check-dev`
-et `OK RE7` à `check-re7`. Les jobs `deploy-dev` et `deploy-re7` utilisent
-respectivement les environnements GitHub `dev` et `re7`. Les PR et les tags
-ignorent ces deux jobs.
+et `OK RE7` à `check-re7`. Le job SSH reçoit la clé de son environnement GitHub
+`dev` ou `re7`. Les PR et les tags n’appellent pas ce workflow.
 
 ### Déploiement sur Ubuntu
 
@@ -267,7 +235,7 @@ Depuis le portable, vérifier [DEV](http://veille-t10:8081) et
 
 ### Qualification automatique en RE7
 
-Sur un push sur `re7`, le job `qualify-re7` attend le succès de `deploy-re7`
+Sur un push sur `re7`, le job `qualify-re7` attend le succès de `deploy`
 et vérifie que le commit est toujours en tête de `re7`. Il ne référence aucun
 environnement GitHub. Les environnements `dev` et `re7` et leurs clés SSH
 restent réservés aux déploiements. Playwright utilise sa propre identité
@@ -302,7 +270,7 @@ OIDC sur un runner éphémère et accède à `http://veille-t10:8082` via MagicD
    | `ref` | `refs/heads/re7` |
    | `repository_id` | `1497450071` |
    | `runner_environment` | `github-hosted` |
-   | `workflow_ref` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/re7` |
+   | `workflow_ref` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/re7.yml@refs/heads/re7` |
 
 4. Accorder uniquement [Auth Keys → Write](https://tailscale.com/docs/integrations/github/github-action)
    pour `tag:veille-ci-playwright`. Dans GitHub, ouvrir **Settings → Secrets and
@@ -310,7 +278,7 @@ OIDC sur un runner éphémère et accède à `http://veille-t10:8082` via MagicD
    Copier le Client ID dans `TS_PLAYWRIGHT_CLIENT_ID` et l’audience complète
    dans `TS_PLAYWRIGHT_AUDIENCE`. Aucun secret supplémentaire n’est requis.
 
-Playwright teste l’inscription à chaque passage. Il supprime sa liste et sa
+Playwright vérifie les erreurs HTTP 400 et 401, puis le parcours Kanban avec inscription. Il supprime sa liste et sa
 carte, mais le compte créé reste en base. GitHub conserve le rapport JUnit
 `re7-playwright` du parcours réussi pendant 14 jours. Un échec bloque le
 versionnement du commit sans annuler le déploiement RE7 déjà effectué.
@@ -329,12 +297,12 @@ absente ou bloquée empêche d’annoncer un succès.
 Le job prépare l’alerte avec `jq` et l’envoie avec `curl` via `GOOGLE_CHAT_WEBHOOK`.
 Le message indique la branche ou le tag, le statut de la livraison, le SHA court,
 le titre, l’auteur, le dernier succès et les échecs éventuels. Le lien ouvre
-l’exécution GitHub. Si l’envoi échoue, le job `notify` échoue et le rapport
-reste consultable dans **Summary**.
+l’exécution GitHub. Si le webhook est absent ou si l’envoi échoue, un avertissement apparaît dans
+[le rapport](.github/workflows/notify.yml). Une panne de Chat ne bloque pas la promotion.
 
 **Vérifications lors des prochaines exécutions**
 
-1. Sur une PR, vérifier que le job `notify` est ignoré et qu’aucune alerte ne part.
+1. Sur une PR, vérifier que le job `notify` est absent et qu’aucune alerte ne part.
 2. Sur `main` et `re7`, suivre le lien de l’alerte et comparer les commits du
    résumé avec ceux du push. Sur `re7`, vérifier aussi le lien vers l’exécution
    DEV lorsque la CI a identifié la version source.
@@ -343,28 +311,31 @@ reste consultable dans **Summary**.
 
 ### Validation du backend
 
-**PR, `main` et tags** - Depuis `backend/`, après `npm ci`, lancer les contrôles
-rapides, dont les tests unitaires et HTTP simulés, sans PostgreSQL.
+Sur une PR et sur `main`, la CI lance en parallèle quatre contrôles API,
+quatre contrôles Web et la validation de Docker Compose pour DEV et RE7.
+Depuis `backend/`, après `npm ci`, reproduire les contrôles API sans PostgreSQL.
 
     npm run format:check
     npm run lint
     npm run test:cov -- --ci --runInBand
     npm run security:audit
-    npm run build
 
 La couverture minimale est de 80 % pour les lignes, les branches,
-les fonctions et les instructions.
+les fonctions et les instructions. Après les neuf contrôles, le
+[Dockerfile de l’API](backend/Dockerfile) compile NestJS avec `npm run build`.
 
-**Tests avec PostgreSQL 17** - Les suites appliquent les migrations et modifient
-des données. Chaque suite dispose de son propre service PostgreSQL temporaire.
+**Tests avec PostgreSQL 17** - Après la construction des images, les deux suites
+Jest et Playwright avec API simulée s’exécutent en parallèle. Chaque suite Jest
+applique les migrations sur son propre service PostgreSQL temporaire.
 
-| Push | Suite Jest | Base temporaire |
+| Suite Jest | Commande | Base temporaire |
 |---|---|---|
-| `main` ou tag `vX.Y.Z` | Intégration | `veille_test_backend` |
-| Tag `vX.Y.Z` | E2E backend | `veille_test_e2e` |
+| Intégration | `npm run test:integration` | `veille_test_backend` |
+| E2E backend | `npm run test:e2e` | `veille_test_e2e` |
 
-Chaque job PostgreSQL génère et masque sa clé `JWT_SECRET` et utilise
-`CI_DB_PASSWORD` pour `POSTGRES_PASSWORD` du service et `DB_PASSWORD` des tests.
+Chaque job utilise un mot de passe de test propre à son service et génère
+une clé `JWT_SECRET` masquée dans les journaux. Ces tests n’exigent aucun
+secret du dépôt et n’accèdent ni à DEV ni à RE7.
 
 **Exécution locale** - Créer les deux bases sur une instance de test avec un
 compte dédié. Depuis `backend/`, ouvrir un terminal PowerShell 7.1 ou supérieur
@@ -391,7 +362,7 @@ sans reprendre les accès du fichier `backend/.env` de développement.
 
 ### Validation du frontend
 
-**PR, `main` et tags** - Depuis `frontend/`, lancer les contrôles rapides sans
+Sur une PR et sur `main`, reproduire depuis `frontend/` les contrôles rapides sans
 navigateur ni backend. Vitest simule les appels à l’API et termine après un passage.
 
     npm ci
@@ -399,19 +370,21 @@ navigateur ni backend. Vitest simule les appels à l’API et termine après un 
     npm run lint:check
     npm run test:coverage
     npm run security:audit
-    npm run build
 
 Les commandes `format:check` et `lint:check` laissent les sources intactes.
 Vitest exige **80 % par fichier** sur les lignes, les branches, les fonctions
 et les instructions. Le rapport se trouve dans `coverage/index.html`.
-Le build produit `dist/` et vérifie les types.
+Le [Dockerfile du frontend](frontend/Dockerfile) exécute `npm run build`
+pour produire `dist/` et vérifier les types. La CI extrait ces fichiers de
+l’image Web et les transmet à Playwright dans l’artefact `frontend-dist`.
 
-**Tag `vX.Y.Z`** - Après la compilation, Playwright teste
-le build avec une API simulée sur Chromium, Firefox et WebKit. Pour reproduire
+**Tests après build** - Playwright teste le frontend avec une API simulée
+sur Chromium, Firefox et WebKit. Pour reproduire
 cette étape, [installer les navigateurs](frontend/README.md#tests-navigateur)
 si nécessaire, libérer le port 4173 et ouvrir un terminal PowerShell dédié
-dans `frontend/` après le build.
+dans `frontend/`.
 
+    npm.cmd run build
     $env:CI = '1'
     $env:API_SMOKE_TEST = '0'
     $env:PLAYWRIGHT_HTML_OPEN = 'never'
@@ -421,8 +394,10 @@ Cette commande désactive les nouvelles tentatives pour repérer les échecs
 dès le premier passage. Ouvrir `playwright-report/index.html` pour les résultats
 et consulter `test-results/` pour les traces d’échec.
 
-Le test de l’API réelle est exclu sur les trois navigateurs. Sous Windows,
-WebKit exclut aussi deux tests de navigation au clavier.
+Sous Windows, WebKit exclut deux tests de navigation au clavier.
+Les tests avec l’API réelle s’exécutent après le déploiement RE7.
+Le tag de version utilise la qualification RE7 et versionne les images
+sans relancer les suites de tests.
 
 ### Parcours Kanban avec l’API réelle
 
@@ -444,7 +419,10 @@ Seul le frontend est publié sur `http://127.0.0.1:5173`. Vite transmet
 `veille_test_integration`. La pile utilise ses propres accès de test et
 son propre volume. Aucun fichier `.env` n’est nécessaire.
 
-Le test Chromium crée un compte unique, se connecte, crée une liste et
+Chromium exécute deux tests. Le premier vérifie le traitement des erreurs
+HTTP 401 sur `GET /api/lists` sans authentification et HTTP 400 sur
+`POST /api/auth/login` avec des données invalides.
+Le parcours Kanban crée un compte unique, se connecte, crée une liste et
 une carte, puis modifie la carte. Le rechargement efface la session en
 mémoire. Après reconnexion, le test retrouve la liste, le nouveau titre et
 la description. Il supprime la liste et ses cartes, puis vérifie que le
@@ -452,7 +430,7 @@ tableau est vide après une dernière connexion. Le compte reste en base.
 
 **Vérifier la détection d’une panne locale** - Après un premier passage
 réussi, depuis la racine, arrêter seulement l’API. Le frontend doit encore
-répondre en HTTP 200. Le test doit échouer sur `POST /api/auth/register`
+répondre en HTTP 200. Le parcours Kanban doit échouer sur `POST /api/auth/register`
 avec une erreur du proxy au lieu du statut 201. Après redémarrage de l’API,
 le même test doit réussir.
 
@@ -471,14 +449,14 @@ Pour arrêter la pile en conservant les données, lancer
 `docker compose -f compose.local.yaml down`. Ajouter `-v` pour supprimer
 aussi le volume de test et les comptes créés.
 
-**Qualification en RE7** - Pour reproduire le parcours depuis le portable
+**Qualification en RE7** - Pour reproduire les deux tests depuis le portable
 connecté à Tailscale, installer les dépendances et Chromium, puis ouvrir
 un terminal PowerShell dédié dans `frontend/`.
 
     $env:E2E_BASE_URL = 'http://veille-t10:8082'
     Invoke-RestMethod "$env:E2E_BASE_URL/api/health"
 
-Si le statut est `ok`, exécuter le test contre l’API réelle.
+Si le statut est `ok`, exécuter les deux tests contre l’API réelle.
 
     $run = 're7-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
     $env:PLAYWRIGHT_JUNIT_OUTPUT_FILE = "test-results/$run.xml"
@@ -487,7 +465,7 @@ Si le statut est `ok`, exécuter le test contre l’API réelle.
 Le rapport JUnit conserve le résultat dans `test-results/`. Les rapports HTML
 et les traces peuvent contenir le mot de passe de test. Vérifier les fichiers
 avant tout partage. Sur la VM, utiliser `http://127.0.0.1:8082` comme URL.
-Le test crée un compte en base. Ne jamais le lancer en production.
+Le parcours Kanban crée un compte en base. Ne jamais lancer la suite en production.
 
 ### Images Docker de production
 

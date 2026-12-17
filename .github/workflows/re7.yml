@@ -1,0 +1,195 @@
+name: RE7 - Promouvoir et qualifier la livraison DEV
+
+on:
+  push:
+    branches: [re7]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: livraison-re7
+  cancel-in-progress: false
+
+jobs:
+  source:
+    name: 1. Valider le commit livré en DEV
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.source.outputs.run }}
+      attempt: ${{ steps.source.outputs.attempt }}
+      url: ${{ steps.source.outputs.main_run_url }}
+    steps:
+      - name: Retrouver la CI validée sur main pour ce commit
+        id: source
+        env:
+          FORCED: ${{ github.event.forced }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$FORCED" != true ]] || { echo "::error::Avance forcée de re7 interdite"; exit 1; }
+          read -r run attempt < <(gh run list --workflow dev.yml --event push --branch main --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId,attempt,conclusion --jq '.[0] | select(.conclusion == "success") | "\(.databaseId) \(.attempt)"') || {
+            echo "::error::CI de main non validée pour ce commit"; exit 1
+          }
+          echo "main_run_url=$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run" >> "$GITHUB_OUTPUT"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
+
+  manifests:
+    name: 2. Récupérer les manifestes et la preuve DEV
+    needs: source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      evidence: ${{ steps.download.outputs.evidence }}
+    steps:
+      - name: Télécharger les références de la livraison validée
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ needs.source.outputs.run }}
+        run: |
+          gh run download "$RUN" --name image-digests
+          gh run download "$RUN" --name dev-deployment-proof
+          jq -cs . dev-manifest.json re7-manifest.json dev-proof.json > evidence.json
+          echo "evidence=$(cat evidence.json)" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: 3. Comparer les digests GHCR à la preuve DEV
+    needs: [source, manifests]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      manifest: ${{ steps.check.outputs.manifest }}
+    steps:
+      - name: Vérifier les manifestes, le SHA et la tentative DEV
+        id: check
+        env:
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ needs.source.outputs.run }}
+          ATTEMPT: ${{ needs.source.outputs.attempt }}
+          EVIDENCE: ${{ needs.manifests.outputs.evidence }}
+        run: |
+          jq -e --arg run "$RUN" --arg sha "$GITHUB_SHA" --arg attempt "$ATTEMPT" '
+            length == 3 and .[0].target_environment == "dev" and .[1].target_environment == "re7"
+            and .[0].run_attempt == $attempt and .[2].status == "success"
+            and (.[2] | del(.verified_at, .status, .checks)) == .[0]
+            and .[0].git_ref == "refs/heads/main" and .[0].commit_sha == $sha and .[0].run_id == $run
+            and (.[0].config_revision | test("^[0-9a-f]{64}$"))
+            and (.[0].backend_image | test("^ghcr[.]io/\(env.GH_REPO)-api@sha256:[0-9a-f]{64}$"))
+            and (.[0].frontend_image | test("^ghcr[.]io/\(env.GH_REPO)-frontend@sha256:[0-9a-f]{64}$"))
+            and (.[0] | del(.target_environment)) == (.[1] | del(.target_environment))
+          ' <<< "$EVIDENCE" >/dev/null || {
+            echo "::error::Manifestes ou preuve DEV incompatibles avec la dernière tentative réussie"; exit 1
+          }
+          jq -c '.[1]' <<< "$EVIDENCE" > re7-manifest.json
+          echo "manifest=$(cat re7-manifest.json)" >> "$GITHUB_OUTPUT"
+          jq -r '.backend_image, .frontend_image | "    \(.)"' re7-manifest.json >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Se connecter à GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Vérifier que les deux images de DEV sont disponibles
+        run: |
+          for app in api frontend; do
+            image="ghcr.io/$GITHUB_REPOSITORY-$app"
+            digest=$(docker buildx imagetools inspect "$image:sha-$GITHUB_SHA" --format '{{print .Manifest.Digest}}')
+            jq -e --arg ref "$image@$digest" '.backend_image == $ref or .frontend_image == $ref' re7-manifest.json >/dev/null
+          done
+
+  deploy:
+    name: RE7
+    needs: verify
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
+    with:
+      stage: re7
+      manifest: ${{ needs.verify.outputs.manifest }}
+    secrets:
+      DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+
+  qualify-re7:
+    name: 5. Vérifier le Kanban et les erreurs HTTP sur RE7
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Récupérer les tests du commit déployé
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Installer Playwright et Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx --no-install playwright install --with-deps chromium
+
+      - name: Vérifier que RE7 cible toujours ce commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/re7" --jq .object.sha)
+          [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::La branche re7 a changé"; exit 1; }
+
+      - name: Connecter Playwright à RE7 par Tailscale et OIDC
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+        with:
+          oauth-client-id: ${{ vars.TS_PLAYWRIGHT_CLIENT_ID }}
+          audience: ${{ vars.TS_PLAYWRIGHT_AUDIENCE }}
+          tags: tag:veille-ci-playwright
+          version: '1.106.6'
+          log-mode: quiet
+
+      - name: Tester les erreurs 400 et 401 et le parcours Kanban avec Chromium
+        working-directory: frontend
+        env:
+          E2E_BASE_URL: http://veille-t10:8082
+          PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/re7.xml
+        run: npm run test:e2e:fullstack -- --reporter=junit --trace=off
+
+      - name: Conserver le rapport des tests Chromium réussis
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: re7-playwright
+          path: frontend/test-results/re7.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  notify:
+    name: 6. Rapport
+    needs: [source, manifests, verify, deploy, qualify-re7]
+    if: always() && !github.event.deleted
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/notify.yml
+    with:
+      dev_run_url: ${{ needs.source.outputs.url }}
+      results: ${{ toJSON(needs) }}
+    secrets:
+      GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}

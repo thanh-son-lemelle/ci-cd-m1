@@ -1,0 +1,132 @@
+name: Rapport de livraison
+
+on:
+  workflow_call:
+    inputs:
+      results:
+        description: Résultats des jobs obligatoires du workflow appelant
+        type: string
+        required: true
+      dev_run_url:
+        description: Lien vers la livraison DEV utilisée en RE7
+        type: string
+        default: ''
+    secrets:
+      GOOGLE_CHAT_WEBHOOK:
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  notify:
+    name: GitHub et Google Chat
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Publier le rapport GitHub et préparer l’alerte
+        id: report
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ inputs.results }}
+          BEFORE: ${{ github.event.before }}
+          DEV_RUN: ${{ inputs.dev_run_url }}
+        run: |
+          set -euo pipefail
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          ref=$GITHUB_REF_NAME
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then ref="tag $ref"; fi
+
+          stages=$(jq -c 'to_entries | map({name: .key, conclusion: (.value.result // "absent")})' <<< "$RESULTS")
+          status=$(jq -r 'if any(.conclusion == "cancelled") then "ANNULÉ"
+            elif length > 0 and all(.conclusion == "success") then "SUCCÈS" else "ÉCHEC" end' <<< "$stages")
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+
+          # Les résultats fournis par l’appelant restent disponibles si GitHub ne renvoie pas le détail.
+          details=$(gh api "$api/jobs?filter=latest&per_page=100" --jq '
+            [.jobs[] | select(.status == "completed" and .conclusion != "skipped")
+              | {name, conclusion, completed_at, html_url}] | sort_by(.completed_at)
+          ') || details='[]'
+          jobs=$(jq -c --argjson details "$details" '
+            if ($details | length) == 0 then .
+            else $details + map(select(.conclusion == "skipped" or .conclusion == "absent")) end
+          ' <<< "$stages")
+          last=$(jq -r 'if length == 0 then "indisponible"
+            else ([.[] | select(.conclusion == "success")][-1].name // "aucun") end' <<< "$details")
+          failed=$(jq -r '[.[] | select(.conclusion == "failure" or .conclusion == "timed_out"
+            or .conclusion == "absent") | .name] | join(", ")' <<< "$jobs")
+          if [[ "$status" == ÉCHEC && -z "$failed" ]]; then
+            failed=$(jq -r '[.[] | select(.conclusion != "success") | .name] | join(", ")' <<< "$stages")
+          fi
+
+          {
+            printf '## CI/CD - %s - %s\n\nDernier succès - %s\n\n' "$ref" "$status" "$last"
+            if [[ -n "$failed" ]]; then printf '**En échec** - %s\n\n' "$failed"; fi
+            printf '| Job | Résultat |\n|---|---|\n'
+            jq -r '
+              {success:"Réussi", failure:"Échec", skipped:"Bloqué", cancelled:"Annulé", timed_out:"Délai dépassé"} as $labels
+              | .[] | (if .html_url then "[\(.name)](\(.html_url))" else .name end) as $job
+              | "| \($job) | \($labels[.conclusion] // .conclusion) |"' <<< "$jobs"
+
+            printf '\n### Rapports et images\n\n- [Exécution GitHub](%s)\n' "$run"
+            if [[ -n "$DEV_RUN" ]]; then printf '%s\n' "- [Exécution DEV]($DEV_RUN)"; fi
+            gh api "$api/artifacts?per_page=100" | jq -r --arg run "$run" '
+              .artifacts[] | select(.expired == false)
+              | select(.name | IN("backend-coverage", "frontend-coverage", "frontend-playwright-report",
+                  "image-digests", "dev-deployment-proof", "re7-deployment-proof", "re7-playwright"))
+              | "- [\(.name)](\($run)/artifacts/\(.id))"
+            ' || echo "- [Artefacts de l’exécution]($run#artifacts)"
+
+            printf '\n### Commit\n\n'
+            git log -1 --format='%H - %s%nAuteur - %an%n%n%b' "$GITHUB_SHA" | sed 's/^/    /'
+            tip=$GITHUB_SHA
+            heading="Commits inclus"
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              tip=$(git log -1 --first-parent --merges --format=%H "$GITHUB_SHA")
+              BEFORE="$tip^1"
+              heading="Commits de la dernière fusion"
+            fi
+            if [[ -n "$tip" ]] && git rev-parse --verify --quiet "$BEFORE^{commit}" >/dev/null; then
+              commits=$(git log --no-merges --reverse --format='    %h %s' "$BEFORE..$tip")
+              if [[ -n "$commits" ]]; then printf '\n### %s\n\n%s\n' "$heading" "$commits"; fi
+            fi
+          } | jq -Rr 'gsub("\r"; "") | gsub("[\u00b7\u2014]"; "-")' >> "$GITHUB_STEP_SUMMARY"
+
+          {
+            printf '*CI/CD - %s - %s*\n' "$ref" "$status"
+            git log -1 --format='Commit `%h` - %s%nAuteur - %an' "$GITHUB_SHA"
+            printf 'Dernier succès - %s\n' "$last"
+            if [[ -n "$failed" ]]; then printf 'En échec - %s\n' "$failed"; fi
+          } | jq -Rs --arg run "$run" '
+            gsub("[\u00b7\u2014]"; "-") | gsub("<"; "‹") | gsub(">"; "›")
+            | split("\n") | map(.[:300]) | join("\n")
+            | {text: (. + "<\($run)|Rapport GitHub>")}
+          ' > "$RUNNER_TEMP/chat.json"
+
+      - name: Envoyer l’alerte Google Chat
+        shell: bash
+        env:
+          GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
+        run: |
+          if [[ "$GOOGLE_CHAT_WEBHOOK" != https://chat.googleapis.com/* ]]; then
+            echo "::warning::Webhook Google Chat absent ou invalide"
+            exit 0
+          fi
+          code=$(curl --disable --silent --max-time 10 --output /dev/null --write-out '%{http_code}' \
+            --json "@$RUNNER_TEMP/chat.json" "$GOOGLE_CHAT_WEBHOOK") || code=000
+          if [[ "$code" != 2?? ]]; then
+            echo "::warning::Échec de l’envoi Google Chat (HTTP $code)"
+          fi
+
+      - name: Signaler une livraison incomplète
+        if: steps.report.outputs.status == 'ÉCHEC' && !contains(fromJSON(inputs.results).*.result, 'failure')
+        run: exit 1
