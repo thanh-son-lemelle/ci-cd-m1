@@ -77,7 +77,10 @@ annule l’exécution précédente de cette PR.
    bloque la promotion et laisse RE7 inchangée.
 8. **[Déploiement RE7](#promotion-manuelle-vers-re7)** - Le responsable avance
    la branche `re7`. La CI vérifie la livraison DEV, puis déploie les mêmes images.
-9. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
+9. **[Qualification RE7](#qualification-automatique-en-re7)** - Après le déploiement,
+   Playwright vérifie dans Chromium la persistance et la suppression des cartes
+   avec l’API réelle.
+10. **[Rapport GitHub et alerte Google Chat](#rapport-github-et-alerte-google-chat)** -
    Après un push sur `main`, `re7` ou un tag de version, le job `notify` publie
    le rapport dans GitHub Actions et envoie une alerte, même en cas d’échec.
 
@@ -85,7 +88,7 @@ annule l’exécution précédente de cette PR.
 |---|---|---|---|---|
 | Pull request | 8 | 13 | Aucun | Non |
 | Push sur `main` | 8 | 16 | Intégration après DEV | Non |
-| Push sur `re7` | 0 | 3 | Aucun | Non |
+| Push sur `re7` | 0 | 4 | Aucun | Non |
 | Push d’un tag `vX.Y.Z` (trois nombres) | 10 | 15 | Intégration et E2E | Chromium, Firefox et WebKit |
 
 Chaque audit npm analyse le `package-lock.json` de son application et bloque
@@ -114,7 +117,7 @@ Dans l’onglet **Actions**, ouvrir une exécution de la CI API et Web pour tél
 (rapport et traces d’échec). Ces rapports sont conservés **14 jours**,
 même en cas d’échec, sauf annulation.
 
-La CI exclut le parcours Kanban avec l’API réelle et la charge k6.
+Seuls les pushs sur `re7` exécutent le parcours Kanban avec l’API réelle.
 PROD reste hors périmètre.
 
 ### Images et versions sur GHCR
@@ -125,10 +128,12 @@ et `ghcr.io/<propriétaire>/<dépôt>-frontend`. [docker/build-push-action](http
 publie chaque image directement et fournit son digest. Une relance réutilise
 les images déjà publiées pour ce commit. Aucun tag `latest` n’est créé.
 
-Attendre la publication des deux images avant de créer un tag Git `vX.Y.Z`
-sur le même commit. [Buildx](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
-ajoute ce tag aux images par digest, sans les reconstruire. Une image absente
-ou une version déjà attribuée à un autre digest bloque la promotion.
+Attendre la réussite du déploiement et de la qualification RE7 avant de créer un tag Git `vX.Y.Z`
+sur le commit déployé. Le job `version` vérifie que le tag et la branche
+`re7` pointent sur ce commit. Les deux digests GHCR doivent correspondre à
+la preuve de la dernière tentative RE7 réussie pour ce SHA. Une preuve absente
+ou expirée bloque la publication. [Buildx](https://docs.docker.com/reference/cli/docker/buildx/imagetools/create/)
+ajoute la version sans reconstruire les images ni réattribuer un tag existant.
 
 **Vérifications à effectuer sur GitHub**
 
@@ -137,8 +142,8 @@ ou une version déjà attribuée à un autre digest bloque la promotion.
 2. Après fusion sur `main`, retrouver les deux tags `sha-<SHA complet>` dans
    **Packages**. Comparer les digests à ceux du résumé de l’exécution et du
    fichier `images.env` de l’artefact `image-digests`, conservé **14 jours**.
-3. Lors de la publication d’un tag `vX.Y.Z` sur ce même commit, vérifier que
-   les builds Docker sont ignorés et que chaque image conserve son digest.
+3. Après la promotion, comparer `images.env` du tag `vX.Y.Z` à `re7-proof.json`
+   du déploiement RE7 et vérifier que les builds Docker sont ignorés.
 
 Sur `main`, le job `digests` de [ci-cd.yml](.github/workflows/ci-cd.yml)
 vérifie les deux digests GHCR et génère directement `images.env`,
@@ -195,7 +200,7 @@ Configurer les variables et le secret dans chaque environnement GitHub.
 | `DEPLOY_KNOWN_HOSTS` | Variable | Ligne `<IPv4> ssh-ed25519 <clé publique du serveur>` après vérification de l’empreinte |
 | `DEPLOY_SSH_KEY` | Secret | Clé privée dédiée à cet environnement, distincte de la clé d’administration |
 
-Seuls les deux jobs SSH demandent `id-token: write`. Chaque runner rejoint
+Les deux jobs SSH demandent `id-token: write`. Chaque runner de déploiement rejoint
 le réseau privé avec une identité éphémère limitée à son tag
 (`tag:veille-ci-dev` ou `tag:veille-ci-re7`) et au port TCP 22 de la VM.
 Le compte `veille-deploy` doit répondre exactement `OK DEV` à `check-dev`
@@ -228,7 +233,8 @@ l’ordre du SHA Git, de la révision Compose et des digests API et frontend.
 - Compose remplace l’API puis le frontend avec `--no-deps --wait` en conservant
   PostgreSQL. Après vérification du volume, de la page web et de `/api/health`,
   GitHub compare les deux images actives et leur santé au manifeste.
-  Le frontend RE7 reste accessible uniquement sur `127.0.0.1:8082` dans la VM.
+  Docker publie les frontends sur la boucle locale de la VM. Le portable
+  les consulte via [Tailscale Serve](#accès-privé-aux-frontends).
   GitHub conserve `dev-proof.json` et `re7-proof.json` pendant **14 jours**.
   La preuve RE7 identifie les deux exécutions, celle de DEV et celle de RE7.
 
@@ -239,13 +245,83 @@ aucune exécution. Dans **Actions**, choisir **Re-run all jobs** sur la branche
 concernée si le SHA est toujours en tête de `main` et, pour RE7, de `re7`.
 Si les artefacts DEV ont expiré, relancer d’abord `main`.
 
+### Accès privé aux frontends
+
+Sur Ubuntu, [Tailscale Serve](https://tailscale.com/docs/reference/tailscale-cli/serve)
+relaie chaque port vers le frontend local correspondant.
+
+    sudo tailscale serve --bg --http=8081 http://127.0.0.1:8081
+    sudo tailscale serve --bg --http=8082 http://127.0.0.1:8082
+    sudo tailscale serve status
+
+Dans la politique Tailscale, autoriser `vt-portable` vers `vt-serveur` en TCP
+sur les ports `22`, `8081` et `8082`. Mettre les trois ports dans `accept` du
+test du portable. Les deux runners de déploiement restent limités au port `22` et leurs tests
+conservent `8081` et `8082` dans `deny`. Ne pas activer Funnel.
+
+Depuis le portable, vérifier [DEV](http://veille-t10:8081) et
+[RE7](http://veille-t10:8082), puis les deux API dans PowerShell.
+
+    Invoke-RestMethod http://veille-t10:8081/api/health
+    Invoke-RestMethod http://veille-t10:8082/api/health
+
+### Qualification automatique en RE7
+
+Sur un push sur `re7`, le job `qualify-re7` attend le succès de `deploy-re7`
+et vérifie que le commit est toujours en tête de `re7`. Il ne référence aucun
+environnement GitHub. Les environnements `dev` et `re7` et leurs clés SSH
+restent réservés aux déploiements. Playwright utilise sa propre identité
+OIDC sur un runner éphémère et accède à `http://veille-t10:8082` via MagicDNS.
+
+1. Dans Tailscale, ajouter `"tag:veille-ci-playwright": ["autogroup:admin"]`
+   à `tagOwners`. Conserver les règles existantes et ajouter cet objet à `grants`.
+
+       {"src":["tag:veille-ci-playwright"],"dst":["vt-serveur"],"ip":["tcp:8082"]}
+
+2. Ajouter ce contrôle à `tests`. Vérifier dans **Preview rules** que le tag
+   Playwright atteint uniquement `vt-serveur:8082` et les deux tags SSH uniquement
+   `vt-serveur:22`.
+
+       {
+         "src": "tag:veille-ci-playwright", "proto": "tcp",
+         "accept": ["vt-serveur:8082"],
+         "deny": ["vt-serveur:22", "vt-serveur:8081", "vt-serveur:3000",
+                  "vt-serveur:5432", "vt-serveur:2375", "vt-serveur:2376",
+                  "vt-portable:22", "vt-portable:445", "vt-portable:3389"]
+       }
+
+3. Dans **Settings → Trust credentials**, créer une identité OpenID Connect
+   avec GitHub comme émetteur. Le [sujet OIDC](https://docs.github.com/en/actions/reference/security/oidc)
+   utilise la branche et les identifiants immuables du dépôt.
+
+       repo:thanh-son-lemelle@146708391/ci-cd-m1@1497450071:ref:refs/heads/re7
+
+   | Custom claim | Valeur |
+   |---|---|
+   | `event_name` | `push` |
+   | `ref` | `refs/heads/re7` |
+   | `repository_id` | `1497450071` |
+   | `runner_environment` | `github-hosted` |
+   | `workflow_ref` | `thanh-son-lemelle/ci-cd-m1/.github/workflows/ci-cd.yml@refs/heads/re7` |
+
+4. Accorder uniquement [Auth Keys → Write](https://tailscale.com/docs/integrations/github/github-action)
+   pour `tag:veille-ci-playwright`. Dans GitHub, ouvrir **Settings → Secrets and
+   variables → Actions → Variables** et créer deux variables de dépôt.
+   Copier le Client ID dans `TS_PLAYWRIGHT_CLIENT_ID` et l’audience complète
+   dans `TS_PLAYWRIGHT_AUDIENCE`. Aucun secret supplémentaire n’est requis.
+
+Playwright teste l’inscription à chaque passage. Il supprime sa liste et sa
+carte, mais le compte créé reste en base. GitHub conserve le rapport JUnit
+`re7-playwright` du parcours réussi pendant 14 jours. Un échec bloque le
+versionnement du commit sans annuler le déploiement RE7 déjà effectué.
+
 ### Rapport GitHub et alerte Google Chat
 
 Dans **Actions**, ouvrir l’exécution puis **Summary**. Le job `notify` écrit
 dans `GITHUB_STEP_SUMMARY` le SHA, le titre, l’auteur et la description éventuelle
 du commit, les résultats des jobs et les diagnostics. Le résumé affiche aussi
 les digests et les liens vers les artefacts disponibles (couvertures API et Web,
-rapport Playwright, `image-digests`, `dev-deployment-proof` ou `re7-deployment-proof`).
+rapports Playwright, `image-digests`, `dev-deployment-proof` ou `re7-deployment-proof`).
 Si l’API GitHub est indisponible, le rapport reprend les résultats des jobs
 requis pour la branche ou le tag à partir de `needs`. Une étape requise
 absente ou bloquée empêche d’annoncer un succès.
@@ -395,10 +471,23 @@ Pour arrêter la pile en conservant les données, lancer
 `docker compose -f compose.local.yaml down`. Ajouter `-v` pour supprimer
 aussi le volume de test et les comptes créés.
 
-**Qualification en RE7** - Sur la VM, définir `E2E_BASE_URL`
-à `http://127.0.0.1:8082` et lancer `npm run test:e2e:fullstack`
-depuis `frontend/` avant la charge k6. Le test écrit en base. Ne jamais le
-lancer en production.
+**Qualification en RE7** - Pour reproduire le parcours depuis le portable
+connecté à Tailscale, installer les dépendances et Chromium, puis ouvrir
+un terminal PowerShell dédié dans `frontend/`.
+
+    $env:E2E_BASE_URL = 'http://veille-t10:8082'
+    Invoke-RestMethod "$env:E2E_BASE_URL/api/health"
+
+Si le statut est `ok`, exécuter le test contre l’API réelle.
+
+    $run = 're7-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    $env:PLAYWRIGHT_JUNIT_OUTPUT_FILE = "test-results/$run.xml"
+    npm.cmd run test:e2e:fullstack -- --reporter=list,junit --trace=off --output="test-results/$run"
+
+Le rapport JUnit conserve le résultat dans `test-results/`. Les rapports HTML
+et les traces peuvent contenir le mot de passe de test. Vérifier les fichiers
+avant tout partage. Sur la VM, utiliser `http://127.0.0.1:8082` comme URL.
+Le test crée un compte en base. Ne jamais le lancer en production.
 
 ### Images Docker de production
 
