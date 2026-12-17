@@ -97,52 +97,20 @@ jobs:
   integration:
     name: 1. Contrôles - Intégration
     if: github.event_name == 'push' && inputs.integration
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      DB_DATABASE: veille_test_backend
-      TEST_SUITE: integration
-    services: &postgres
-      postgres:
-        image: postgres:17-alpine
-        env:
-          POSTGRES_DB: ${{ env.DB_DATABASE }}
-          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    steps: &postgres-tests
-      - *checkout
-      - *setup-node
-      - *npm-ci
-      - name: Appliquer les migrations et exécuter les tests
-        env:
-          NODE_ENV: test
-          ALLOW_TEST_DB_RESET: 'true'
-          DB_HOST: 127.0.0.1
-          DB_PORT: 5432
-          DB_USERNAME: postgres
-          DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
-        run: |
-          JWT_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
-          echo "::add-mask::$JWT_SECRET"
-          export JWT_SECRET
-          npm run "test:$TEST_SUITE" -- --ci --runInBand
+    uses: ./.github/workflows/postgres-tests.yml
+    with:
+      suite: integration
+    secrets:
+      CI_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
 
   e2e:
     name: 1. Contrôles - E2E
     if: github.event_name == 'push' && inputs.e2e
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      DB_DATABASE: veille_test_e2e
-      TEST_SUITE: e2e
-    services: *postgres
-    steps: *postgres-tests
+    uses: ./.github/workflows/postgres-tests.yml
+    with:
+      suite: e2e
+    secrets:
+      CI_DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
 
   build:
     name: 2. Build NestJS

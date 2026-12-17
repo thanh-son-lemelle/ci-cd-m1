@@ -1,0 +1,75 @@
+name: Tests PostgreSQL
+
+on:
+  workflow_call:
+    inputs:
+      suite:
+        type: string
+        required: true
+    secrets:
+      CI_DB_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: PostgreSQL 17
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      DB_DATABASE: ${{ inputs.suite == 'e2e' && 'veille_test_e2e' || 'veille_test_backend' }}
+      TEST_SUITE: ${{ inputs.suite }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: ${{ env.DB_DATABASE }}
+          POSTGRES_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Vérifier la suite de tests
+        run: |
+          [[ "$TEST_SUITE" == integration || "$TEST_SUITE" == e2e ]] || {
+            echo "::error::La suite doit être integration ou e2e."
+            exit 1
+          }
+
+      - name: Récupérer le code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Installer les dépendances
+        working-directory: backend
+        run: npm ci
+
+      - name: Appliquer les migrations et exécuter les tests
+        working-directory: backend
+        env:
+          NODE_ENV: test
+          ALLOW_TEST_DB_RESET: 'true'
+          DB_HOST: 127.0.0.1
+          DB_PORT: 5432
+          DB_USERNAME: postgres
+          DB_PASSWORD: ${{ secrets.CI_DB_PASSWORD }}
+        run: |
+          JWT_SECRET=$(node -p "require('node:crypto').randomBytes(32).toString('hex')")
+          echo "::add-mask::$JWT_SECRET"
+          export JWT_SECRET
+          npm run "test:$TEST_SUITE" -- --ci --runInBand
