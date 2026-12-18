@@ -7,8 +7,8 @@ permissions:
   contents: read
 
 jobs:
-  api-format:
-    name: API - Formatage
+  api-format-lint:
+    name: API - Formatage et lint
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     defaults: &backend
@@ -28,22 +28,14 @@ jobs:
           cache: npm
           cache-dependency-path: backend/package-lock.json
       - &npm-ci
+        id: install
         name: Installer les dépendances
         run: npm ci
       - &format
         name: Vérifier le formatage avec Prettier
         run: npm run format:check
-
-  api-lint:
-    name: API - Lint
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    defaults: *backend
-    steps:
-      - *checkout
-      - *setup-api
-      - *npm-ci
       - name: Analyser le code avec Oxlint
+        if: &lint-after-install ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: npm run lint
 
   api-tests:
@@ -83,8 +75,8 @@ jobs:
         name: Auditer les dépendances npm au seuil de gravité élevé
         run: npm run security:audit
 
-  web-format:
-    name: Web - Formatage
+  web-format-lint:
+    name: Web - Formatage et lint
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     defaults: &frontend
@@ -101,17 +93,8 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - *npm-ci
       - *format
-
-  web-lint:
-    name: Web - Lint
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    defaults: *frontend
-    steps:
-      - *checkout
-      - *setup-web
-      - *npm-ci
       - name: Vérifier le code avec Oxlint et ESLint
+        if: *lint-after-install
         run: npm run lint:check
 
   web-tests:

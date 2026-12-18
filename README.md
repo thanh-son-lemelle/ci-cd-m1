@@ -333,8 +333,10 @@ l’exécution GitHub. Si le webhook est absent ou si l’envoi échoue, un aver
 
 ### Validation du backend
 
-Sur une PR et sur `main`, la CI lance en parallèle quatre contrôles API,
-quatre contrôles Web et la validation de Docker Compose pour DEV et RE7.
+Sur une PR et sur `main`, la CI lance sept jobs en parallèle, trois pour
+l’API, trois pour le Web et un pour valider Docker Compose en DEV et RE7.
+Pour chaque application, le formatage et le lint partagent une installation
+npm. Si le formatage échoue, le lint s’exécute quand même et le job échoue.
 Depuis `backend/`, après `npm ci`, reproduire les contrôles API sans PostgreSQL.
 
     npm run format:check
