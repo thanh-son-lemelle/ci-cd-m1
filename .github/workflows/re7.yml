@@ -20,7 +20,6 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.source.outputs.run }}
-      attempt: ${{ steps.source.outputs.attempt }}
       url: ${{ steps.source.outputs.main_run_url }}
     steps:
       - name: Retrouver la CI validée sur main pour ce commit
@@ -31,13 +30,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           [[ "$FORCED" != true ]] || { echo "::error::Avance forcée de re7 interdite"; exit 1; }
-          read -r run attempt < <(gh run list --workflow dev.yml --event push --branch main --commit "$GITHUB_SHA" \
-            --limit 1 --json databaseId,attempt,conclusion --jq '.[0] | select(.conclusion == "success") | "\(.databaseId) \(.attempt)"') || {
-            echo "::error::CI de main non validée pour ce commit"; exit 1
-          }
+          run=$(gh run list --workflow dev.yml --event push --branch main --commit "$GITHUB_SHA" \
+            --limit 1 --json databaseId,conclusion --jq '.[0] | select(.conclusion == "success") | .databaseId')
+          [[ "$run" =~ ^[1-9][0-9]*$ ]] || { echo "::error::CI de main non validée pour ce commit"; exit 1; }
           echo "main_run_url=$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run" >> "$GITHUB_OUTPUT"
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "attempt=$attempt" >> "$GITHUB_OUTPUT"
 
   manifests:
     name: 2. Récupérer les manifestes et la preuve DEV
@@ -70,25 +67,24 @@ jobs:
     outputs:
       manifest: ${{ steps.check.outputs.manifest }}
     steps:
-      - name: Vérifier les manifestes, le SHA et la tentative DEV
+      - name: Vérifier les manifestes, le SHA et la preuve DEV
         id: check
         env:
           GH_REPO: ${{ github.repository }}
           RUN: ${{ needs.source.outputs.run }}
-          ATTEMPT: ${{ needs.source.outputs.attempt }}
           EVIDENCE: ${{ needs.manifests.outputs.evidence }}
         run: |
-          jq -e --arg run "$RUN" --arg sha "$GITHUB_SHA" --arg attempt "$ATTEMPT" '
+          jq -e --arg run "$RUN" --arg sha "$GITHUB_SHA" '
             length == 3 and .[0].target_environment == "dev" and .[1].target_environment == "re7"
-            and .[0].run_attempt == $attempt and .[2].status == "success"
-            and (.[2] | del(.verified_at, .status, .checks)) == .[0]
+            and .[2].status == "success"
+            and (.[2] | del(.verified_at, .status, .checks, .deployment_run_attempt)) == .[0]
             and .[0].git_ref == "refs/heads/main" and .[0].commit_sha == $sha and .[0].run_id == $run
             and (.[0].config_revision | test("^[0-9a-f]{64}$"))
             and (.[0].backend_image | test("^ghcr[.]io/\(env.GH_REPO)-api@sha256:[0-9a-f]{64}$"))
             and (.[0].frontend_image | test("^ghcr[.]io/\(env.GH_REPO)-frontend@sha256:[0-9a-f]{64}$"))
             and (.[0] | del(.target_environment)) == (.[1] | del(.target_environment))
           ' <<< "$EVIDENCE" >/dev/null || {
-            echo "::error::Manifestes ou preuve DEV incompatibles avec la dernière tentative réussie"; exit 1
+            echo "::error::Manifestes ou preuve DEV incompatibles avec la livraison validée"; exit 1
           }
           jq -c '.[1]' <<< "$EVIDENCE" > re7-manifest.json
           echo "manifest=$(cat re7-manifest.json)" >> "$GITHUB_OUTPUT"

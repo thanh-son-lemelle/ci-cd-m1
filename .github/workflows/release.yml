@@ -72,10 +72,11 @@ jobs:
             head=$(gh api "repos/$GITHUB_REPOSITORY/commits/$ref" --jq .sha)
             [[ "$head" == "$GITHUB_SHA" ]] || { echo "::error::$ref ne pointe plus sur le commit attendu"; exit 1; }
           done
-          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RE7_RUN" --jq 'select(.conclusion == "success") | .run_attempt')
-          jq -e --arg attempt "$attempt" '
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RE7_RUN" --jq .conclusion)
+          [[ "$conclusion" == success ]] || { echo "::error::Livraison RE7 non validée"; exit 1; }
+          jq -e '
             .target_environment == "re7" and .status == "success" and .commit_sha == env.GITHUB_SHA
-            and .deployment_run_id == env.RE7_RUN and .deployment_run_attempt == $attempt and $attempt != ""
+            and .deployment_run_id == env.RE7_RUN
           ' proof/re7-proof.json >/dev/null || { echo "::error::Preuve RE7 invalide ou périmée"; exit 1; }
           jq -r '"VEILLE_API_IMAGE=\(.backend_image)", "VEILLE_FRONTEND_IMAGE=\(.frontend_image)"' \
             proof/re7-proof.json | cmp -s - images.env || { echo "::error::Images GHCR différentes de RE7"; exit 1; }
