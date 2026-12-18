@@ -128,8 +128,8 @@ Les rapports se trouvent dans `playwright-report/` et les traces dans `test-resu
 ### Sans fenêtre, comme en CI
 
 Sur une PR et sur `main`, la CI extrait le build de l’image Web dans l’artefact
-`frontend-dist`. Playwright teste ce build sur Chromium, Firefox et WebKit
-en parallèle des deux suites PostgreSQL de l’API. Pour reproduire la suite
+`frontend-dist`. Playwright teste ce build en parallèle dans quatre jobs
+(Chromium, Firefox 1/2, Firefox 2/2 et WebKit). Pour reproduire la suite
 Web localement, lancer `npm run build` et libérer le port 4173.
 Playwright démarre le serveur de prévisualisation.
 
@@ -144,6 +144,9 @@ $env:API_SMOKE_TEST = '0'
 $env:PLAYWRIGHT_HTML_OPEN = 'never'
 npm.cmd run test:e2e -- --retries=0 --trace=retain-on-failure --reporter=list,html
 ```
+
+Pour rejouer uniquement un lot, ajouter par exemple
+`--project=firefox --shard=1/2` à la commande de test.
 
 ### Avec le backend réel
 

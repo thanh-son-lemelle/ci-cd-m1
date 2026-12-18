@@ -89,8 +89,8 @@ Les [tests après build](.github/workflows/post-build.yml) utilisent
 Les suites Jest utilisent le code du commit. Les contrôles sur l’API déployée
 sont décrits dans [Qualification automatique en RE7](#qualification-automatique-en-re7).
 
-Les artefacts `backend-coverage`, `frontend-coverage` et
-`frontend-playwright-report` restent disponibles 14 jours. Le frontend compilé
+Les artefacts `backend-coverage`, `frontend-coverage` et les quatre rapports
+`frontend-playwright-report-<navigateur>-<lot>` restent disponibles 14 jours. Le frontend compilé
 et les archives Docker temporaires sont conservés un jour. Une PR ne publie
 aucune archive Docker. Les secrets GitHub requis sont `GOOGLE_CHAT_WEBHOOK`
 au niveau du dépôt et `DEPLOY_SSH_KEY` dans chaque environnement de déploiement.
@@ -400,9 +400,12 @@ Le [Dockerfile du frontend](frontend/Dockerfile) exécute `npm run build`
 pour produire `dist/` et vérifier les types. La CI extrait ces fichiers de
 l’image Web et les transmet à Playwright dans l’artefact `frontend-dist`.
 
-**Tests après build** - Playwright teste le frontend avec une API simulée
-sur Chromium, Firefox et WebKit. Pour reproduire
-cette étape, [installer les navigateurs](frontend/README.md#tests-navigateur)
+**Tests après build** - Sur les PR et en DEV, une matrice lance quatre jobs
+Playwright en parallèle sur le même build avec une API simulée. Chromium et
+WebKit ont chacun un job. Firefox, le plus long, est réparti en deux lots avec
+`--shard`. Chaque job utilise un seul worker et produit son rapport HTML.
+Un échec laisse les autres lots se terminer et bloque la publication.
+Pour reproduire la suite complète, [installer les navigateurs](frontend/README.md#tests-navigateur)
 si nécessaire, libérer le port 4173 et ouvrir un terminal PowerShell dédié
 dans `frontend/`.
 
