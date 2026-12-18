@@ -164,7 +164,7 @@ jobs:
       - name: Tester les erreurs 400 et 401 et le parcours Kanban avec Chromium
         working-directory: frontend
         env:
-          E2E_BASE_URL: http://veille-t10:8082
+          E2E_BASE_URL: http://veille:8082
           PLAYWRIGHT_JUNIT_OUTPUT_FILE: test-results/re7.xml
         run: npm run test:e2e:fullstack -- --reporter=junit --trace=off
 

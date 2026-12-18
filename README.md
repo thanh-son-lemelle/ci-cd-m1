@@ -249,11 +249,11 @@ sur les ports `22`, `8081` et `8082`. Mettre les trois ports dans `accept` du
 test du portable. Les deux runners de déploiement restent limités au port `22` et leurs tests
 conservent `8081` et `8082` dans `deny`. Ne pas activer Funnel.
 
-Depuis le portable, vérifier [DEV](http://veille-t10:8081) et
-[RE7](http://veille-t10:8082), puis les deux API dans PowerShell.
+Depuis le portable, vérifier [DEV](http://veille:8081) et
+[RE7](http://veille:8082), puis les deux API dans PowerShell.
 
-    Invoke-RestMethod http://veille-t10:8081/api/health
-    Invoke-RestMethod http://veille-t10:8082/api/health
+    Invoke-RestMethod http://veille:8081/api/health
+    Invoke-RestMethod http://veille:8082/api/health
 
 ### Qualification automatique en RE7
 
@@ -261,7 +261,7 @@ Sur un push sur `re7`, le job `qualify-re7` attend le succès de `deploy`
 et vérifie que le commit est toujours en tête de `re7`. Il ne référence aucun
 environnement GitHub. Les environnements `dev` et `re7` et leurs clés SSH
 restent réservés aux déploiements. Playwright utilise sa propre identité
-OIDC sur un runner éphémère et accède à `http://veille-t10:8082` via MagicDNS.
+OIDC sur un runner éphémère et accède à `http://veille:8082` via MagicDNS.
 
 1. Dans Tailscale, ajouter `"tag:veille-ci-playwright": ["autogroup:admin"]`
    à `tagOwners`. Conserver les règles existantes et ajouter cet objet à `grants`.
@@ -478,7 +478,7 @@ aussi le volume de test et les comptes créés.
 connecté à Tailscale, installer les dépendances et Chromium, puis ouvrir
 un terminal PowerShell dédié dans `frontend/`.
 
-    $env:E2E_BASE_URL = 'http://veille-t10:8082'
+    $env:E2E_BASE_URL = 'http://veille:8082'
     Invoke-RestMethod "$env:E2E_BASE_URL/api/health"
 
 Si le statut est `ok`, exécuter les deux tests contre l’API réelle.
