@@ -143,7 +143,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
-          npx --no-install playwright install --with-deps chromium
+          npx --no-install playwright install --with-deps --only-shell chromium
 
       - name: Vérifier que RE7 cible toujours ce commit
         env:

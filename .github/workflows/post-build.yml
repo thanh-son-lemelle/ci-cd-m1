@@ -20,7 +20,15 @@ jobs:
       suite: e2e
 
   playwright:
-    name: Web - Playwright avec API simulée sur trois navigateurs
+    name: Web - Playwright ${{ matrix.browser }} ${{ matrix.index }}/${{ matrix.total }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chromium, index: 1, total: 1 }
+          - { browser: firefox, index: 1, total: 2 }
+          - { browser: firefox, index: 2, total: 2 }
+          - { browser: webkit, index: 1, total: 1 }
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     defaults:
@@ -48,21 +56,24 @@ jobs:
           name: frontend-dist
           path: frontend/dist/
 
-      - name: Installer Chromium, Firefox et WebKit
-        run: npx --no-install playwright install --with-deps chromium firefox webkit
+      - name: Installer ${{ matrix.browser }} et ses dépendances
+        run: npx --no-install playwright install --with-deps --only-shell ${{ matrix.browser }}
 
       - name: Tester le build avec une API simulée
         env:
           CI: '1'
           API_SMOKE_TEST: '0'
           PLAYWRIGHT_HTML_OPEN: never
-        run: npm run test:e2e -- --retries=0 --trace=retain-on-failure --reporter=list,html
+        run: >-
+          npm run test:e2e --
+          --project=${{ matrix.browser }} --shard=${{ matrix.index }}/${{ matrix.total }}
+          --retries=0 --trace=retain-on-failure --reporter=list,html
 
       - name: Conserver le rapport et les traces Playwright
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: frontend-playwright-report
+          name: frontend-playwright-report-${{ matrix.browser }}-${{ matrix.index }}
           path: |
             frontend/playwright-report/
             frontend/test-results/

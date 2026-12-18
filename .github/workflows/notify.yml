@@ -81,8 +81,9 @@ jobs:
             if [[ -n "$DEV_RUN" ]]; then printf '%s\n' "- [Exécution DEV]($DEV_RUN)"; fi
             gh api "$api/artifacts?per_page=100" | jq -r --arg run "$run" '
               .artifacts[] | select(.expired == false)
-              | select(.name | IN("backend-coverage", "frontend-coverage", "frontend-playwright-report",
-                  "image-digests", "dev-deployment-proof", "re7-deployment-proof", "re7-playwright"))
+              | select(.name | startswith("frontend-playwright-report-") or
+                  IN("backend-coverage", "frontend-coverage", "image-digests",
+                     "dev-deployment-proof", "re7-deployment-proof", "re7-playwright"))
               | "- [\(.name)](\($run)/artifacts/\(.id))"
             ' || echo "- [Artefacts de l’exécution]($run#artifacts)"
 
