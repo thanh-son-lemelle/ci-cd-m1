@@ -28,7 +28,8 @@ jobs:
           - { browser: chromium, index: 1, total: 1 }
           - { browser: firefox, index: 1, total: 2 }
           - { browser: firefox, index: 2, total: 2 }
-          - { browser: webkit, index: 1, total: 1 }
+          - { browser: webkit, index: 1, total: 2 }
+          - { browser: webkit, index: 2, total: 2 }
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     defaults:
