@@ -80,9 +80,11 @@ des actions, des dépendances npm et des images Docker et Compose.
 Une modification de `deploy/compose.yaml` nécessite d’installer la nouvelle
 révision sur la VM avant la fusion, comme décrit dans [Déploiement sur Ubuntu](#déploiement-sur-ubuntu).
 
-Les [contrôles rapides](.github/workflows/pre-build.yml) incluent un audit
-npm qui bloque les deux builds à partir d’une vulnérabilité
-de gravité élevée. Le [build](.github/workflows/build.yml) produit les images
+Sur les PR et en DEV, les [contrôles rapides](.github/workflows/pre-build.yml)
+exécutent un audit npm pour l’API et un pour le Web. Une vulnérabilité de
+gravité élevée ou critique bloque les deux builds. Les jobs de contrôle et
+de test utilisent `npm ci --no-audit` pour éviter de répéter ces audits.
+Le [build](.github/workflows/build.yml) produit les images
 `linux/amd64` et extrait de Nginx les fichiers servis à Playwright.
 Les [tests après build](.github/workflows/post-build.yml) utilisent
 `frontend-dist` et deux [services PostgreSQL temporaires](.github/workflows/postgres-tests.yml).

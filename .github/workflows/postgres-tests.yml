@@ -56,7 +56,7 @@ jobs:
 
       - name: Installer les dépendances
         working-directory: backend
-        run: npm ci
+        run: npm ci --no-audit
 
       - name: Appliquer les migrations et exécuter les tests
         working-directory: backend
