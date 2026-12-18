@@ -60,7 +60,7 @@ en parallèle. Le rapport de livraison s’exécute aussi en cas d’échec.
 |---|---|---|
 | 1. Contrôles rapides | Formatage, lint, tests unitaires avec couverture, audits npm et validation Compose | Vérifier le succès de DEV pour le SHA promu |
 | 2. Build ou récupération | Compiler NestJS et Vue avec typage dans les deux Dockerfiles | Récupérer les manifestes et la preuve DEV |
-| 3. Tests après build | Intégration et E2E API sur PostgreSQL 17, Playwright sur trois navigateurs avec API simulée | Comparer les digests GHCR et les preuves de la même tentative |
+| 3. Tests après build | Intégration et E2E API sur PostgreSQL 17, Playwright sur trois navigateurs avec API simulée | Comparer les digests GHCR aux manifestes et à la preuve DEV du même run |
 | 4. Déploiement | DEV uniquement, publier sur GHCR et déployer via SSH | Déployer les deux références immuables via SSH |
 | 5. Contrôles après déploiement | DEV uniquement, valider la santé remontée par la VM et les digests | Mêmes contrôles, puis erreurs HTTP et parcours Kanban contre l’API réelle |
 | 6. Rapport | DEV uniquement, publier le bilan GitHub et avertir Google Chat | Publier le bilan avec le lien vers DEV |
@@ -110,10 +110,11 @@ et la révision Compose sont identiques. La révision est le SHA-256 de
 concaténés en LF.
 
 Attendre la réussite de RE7 avant de créer le tag Git `vX.Y.Z` sur ce commit.
-Le workflow Version vérifie la tête de `re7`, la dernière tentative de
-`re7.yml` et sa preuve, puis compare les deux digests avant d’attribuer la
-version. Une preuve absente ou expirée bloque la publication. La version
-existante d’une autre image est refusée. Comparer `images.env` de l’artefact
+Le workflow Version vérifie la tête de `re7`, le succès de la dernière
+exécution de `re7.yml` pour ce SHA et sa preuve. Il compare ensuite les deux
+digests avant d’attribuer la version. Une preuve absente ou expirée bloque
+la publication. La version existante d’une autre image est refusée.
+Comparer `images.env` de l’artefact
 `image-digests` du tag à `re7-proof.json`. Le tag ne déclenche aucun déploiement.
 
 ### Promotion manuelle vers RE7
@@ -206,12 +207,24 @@ l’ordre du SHA Git, de la révision Compose et des digests API et frontend.
   GitHub conserve `dev-proof.json` et `re7-proof.json` pendant **14 jours**.
   La preuve RE7 identifie les deux exécutions, celle de DEV et celle de RE7.
 
+### Relancer les jobs en échec
+
 En cas de coupure, consulter `sudo journalctl -u veille-re7` sur Ubuntu
 (`veille-dev` pour DEV). Attendre la fin de la migration, contrôler les
-conteneurs et corriger la cause de l’échec. Un push du même SHA ne déclenche
-aucune exécution. Dans **Actions**, choisir **Re-run all jobs** sur la branche
-concernée si le SHA est toujours en tête de `main` et, pour RE7, de `re7`.
-Si les artefacts DEV ont expiré, relancer d’abord `main`.
+conteneurs et corriger la cause de l’échec. Avant de relancer un déploiement,
+vérifier que le SHA est toujours en tête de `main` et, pour RE7, de `re7`.
+
+Dans **Actions**, ouvrir l’exécution et choisir [**Re-run jobs → Re-run failed jobs**](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
+GitHub relance les jobs en échec et les jobs qui en dépendent. Si seul
+Playwright échoue en RE7, sa relance conserve la preuve sans redéployer.
+Le `run_id` reste stable. Le champ `run_attempt` du manifeste indique la
+tentative de publication et `deployment_run_attempt` dans la preuve indique
+la tentative du déploiement SSH. Ces numéros peuvent différer.
+
+Si un artefact nécessaire a expiré, choisir **Re-run all jobs** sur le
+workflow qui le produit. Pour une preuve DEV expirée, relancer DEV avant RE7.
+Une relance utilise le code du commit initial. Un correctif du workflow
+prend effet lors d’une nouvelle exécution sur le commit corrigé.
 
 ### Accès privé aux frontends
 
