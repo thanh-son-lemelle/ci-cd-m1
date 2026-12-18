@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, type Page, type Route } from './fixtures'
 
 const lists = ['À lire', 'En cours'].map((title, position) => ({
   id: `list-${position + 1}`,

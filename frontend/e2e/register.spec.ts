@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { test, expect, type Page, type Route } from '@playwright/test'
+import { test, expect, type Page, type Route } from './fixtures'
 
 const password = 'SoleilSecret42!'
 const successMessage = 'Votre compte a été créé. Vous pouvez maintenant vous connecter.'

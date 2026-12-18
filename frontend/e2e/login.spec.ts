@@ -1,6 +1,6 @@
 /// <reference lib="dom" />
 
-import { test, expect } from '@playwright/test'
+import { test, expect } from './fixtures'
 
 test.beforeEach(async ({ page }) => {
   await page.route('**/api/lists', (route) => route.fulfill({ status: 200, json: [] }))
