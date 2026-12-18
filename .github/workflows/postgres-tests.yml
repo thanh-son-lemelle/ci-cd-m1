@@ -13,7 +13,7 @@ permissions:
 jobs:
   postgres:
     name: PostgreSQL 17
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     env:
       DB_DATABASE: ${{ inputs.suite == 'e2e' && 'veille_test_e2e' || 'veille_test_backend' }}
@@ -22,7 +22,7 @@ jobs:
       TEST_SUITE: ${{ inputs.suite }}
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17.12-alpine3.25@sha256:af0fdbc877fc571fd90e131fc083cd84b6ab35e2123a34192592c016cffb8428
         env:
           POSTGRES_DB: ${{ env.DB_DATABASE }}
           POSTGRES_PASSWORD: ${{ env.DB_PASSWORD }}
@@ -50,7 +50,7 @@ jobs:
       - name: Installer Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: backend/package-lock.json
 

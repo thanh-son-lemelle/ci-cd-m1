@@ -71,8 +71,17 @@ ni connexion Tailscale. Les livraisons sont sérialisées par environnement
 et une nouvelle exécution ne coupe pas le déploiement en cours. PROD reste
 hors périmètre.
 
-Les jobs de [contrôles rapides](.github/workflows/pre-build.yml) utilisent
-Node.js 24. Un audit npm bloque les deux builds à partir d’une vulnérabilité
+Les runners utilisent Ubuntu 26.04. Les jobs Node.js lisent la version exacte
+dans [`.node-version`](.node-version). Lors d’une mise à jour de Node.js,
+aligner les deux Dockerfiles sur cette version et vérifier leurs digests.
+Les images de base Node.js, Nginx et PostgreSQL sont fixées par digest.
+[Dependabot](.github/dependabot.yml) propose chaque semaine les mises à jour
+des actions, des dépendances npm et des images Docker et Compose.
+Une modification de `deploy/compose.yaml` nécessite d’installer la nouvelle
+révision sur la VM avant la fusion, comme décrit dans [Déploiement sur Ubuntu](#déploiement-sur-ubuntu).
+
+Les [contrôles rapides](.github/workflows/pre-build.yml) incluent un audit
+npm qui bloque les deux builds à partir d’une vulnérabilité
 de gravité élevée. Le [build](.github/workflows/build.yml) produit les images
 `linux/amd64` et extrait de Nginx les fichiers servis à Playwright.
 Les [tests après build](.github/workflows/post-build.yml) utilisent

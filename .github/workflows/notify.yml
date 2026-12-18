@@ -22,7 +22,7 @@ permissions:
 jobs:
   notify:
     name: GitHub et Google Chat
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Récupérer le code

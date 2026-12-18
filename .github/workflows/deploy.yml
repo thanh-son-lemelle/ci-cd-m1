@@ -22,7 +22,7 @@ env:
 jobs:
   deploy:
     name: 4. Déployer par SSH sur Ubuntu
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     environment: ${{ inputs.stage }}
     permissions:
@@ -108,7 +108,7 @@ jobs:
   verify:
     name: 5. Vérifier la santé et les digests après déploiement
     needs: deploy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Comparer les résultats des contrôles de la VM au manifeste
