@@ -30,7 +30,7 @@ jobs:
       - &npm-ci
         id: install
         name: Installer les dépendances
-        run: npm ci
+        run: npm ci --no-audit
       - &format
         name: Vérifier le formatage avec Prettier
         run: npm run format:check
