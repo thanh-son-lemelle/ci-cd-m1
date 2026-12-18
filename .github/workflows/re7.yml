@@ -13,21 +13,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  source:
-    name: 1. Valider le commit livré en DEV
+  verify:
+    name: 1-3. Valider la livraison DEV et les digests GHCR
     if: github.event.deleted != true
     runs-on: ubuntu-26.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      packages: read
     outputs:
-      run: ${{ steps.source.outputs.run }}
       url: ${{ steps.source.outputs.main_run_url }}
+      manifest: ${{ steps.check.outputs.manifest }}
+    env:
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Retrouver la CI validée sur main pour ce commit
         id: source
         env:
           FORCED: ${{ github.event.forced }}
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           [[ "$FORCED" != true ]] || { echo "::error::Avance forcée de re7 interdite"; exit 1; }
           run=$(gh run list --workflow dev.yml --event push --branch main --commit "$GITHUB_SHA" \
@@ -36,43 +41,19 @@ jobs:
           echo "main_run_url=$GITHUB_SERVER_URL/$GH_REPO/actions/runs/$run" >> "$GITHUB_OUTPUT"
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-  manifests:
-    name: 2. Récupérer les manifestes et la preuve DEV
-    needs: source
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    outputs:
-      evidence: ${{ steps.download.outputs.evidence }}
-    steps:
       - name: Télécharger les références de la livraison validée
-        id: download
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          RUN: ${{ needs.source.outputs.run }}
+          RUN: ${{ steps.source.outputs.run }}
         run: |
           gh run download "$RUN" --name image-digests
           gh run download "$RUN" --name dev-deployment-proof
           jq -cs . dev-manifest.json re7-manifest.json dev-proof.json > evidence.json
-          echo "evidence=$(cat evidence.json)" >> "$GITHUB_OUTPUT"
 
-  verify:
-    name: 3. Comparer les digests GHCR à la preuve DEV
-    needs: [source, manifests]
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      manifest: ${{ steps.check.outputs.manifest }}
-    steps:
       - name: Vérifier les manifestes, le SHA et la preuve DEV
         id: check
         env:
-          GH_REPO: ${{ github.repository }}
-          RUN: ${{ needs.source.outputs.run }}
-          EVIDENCE: ${{ needs.manifests.outputs.evidence }}
+          RUN: ${{ steps.source.outputs.run }}
         run: |
           jq -e --arg run "$RUN" --arg sha "$GITHUB_SHA" '
             length == 3 and .[0].target_environment == "dev" and .[1].target_environment == "re7"
@@ -83,10 +64,10 @@ jobs:
             and (.[0].backend_image | test("^ghcr[.]io/\(env.GH_REPO)-api@sha256:[0-9a-f]{64}$"))
             and (.[0].frontend_image | test("^ghcr[.]io/\(env.GH_REPO)-frontend@sha256:[0-9a-f]{64}$"))
             and (.[0] | del(.target_environment)) == (.[1] | del(.target_environment))
-          ' <<< "$EVIDENCE" >/dev/null || {
+          ' evidence.json >/dev/null || {
             echo "::error::Manifestes ou preuve DEV incompatibles avec la livraison validée"; exit 1
           }
-          jq -c '.[1]' <<< "$EVIDENCE" > re7-manifest.json
+          jq -c '.[1]' evidence.json > re7-manifest.json
           echo "manifest=$(cat re7-manifest.json)" >> "$GITHUB_OUTPUT"
           jq -r '.backend_image, .frontend_image | "    \(.)"' re7-manifest.json >> "$GITHUB_STEP_SUMMARY"
 
@@ -178,14 +159,14 @@ jobs:
 
   notify:
     name: 6. Rapport
-    needs: [source, manifests, verify, deploy, qualify-re7]
+    needs: [verify, deploy, qualify-re7]
     if: always() && !github.event.deleted
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/notify.yml
     with:
-      dev_run_url: ${{ needs.source.outputs.url }}
+      dev_run_url: ${{ needs.verify.outputs.url }}
       results: ${{ toJSON(needs) }}
     secrets:
       GOOGLE_CHAT_WEBHOOK: ${{ secrets.GOOGLE_CHAT_WEBHOOK }}
