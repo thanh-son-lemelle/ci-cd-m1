@@ -16,7 +16,7 @@ jobs:
   source:
     name: 1. Valider le commit livré en DEV
     if: github.event.deleted != true
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       run: ${{ steps.source.outputs.run }}
@@ -39,7 +39,7 @@ jobs:
   manifests:
     name: 2. Récupérer les manifestes et la preuve DEV
     needs: source
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     outputs:
       evidence: ${{ steps.download.outputs.evidence }}
@@ -59,7 +59,7 @@ jobs:
   verify:
     name: 3. Comparer les digests GHCR à la preuve DEV
     needs: [source, manifests]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -122,7 +122,7 @@ jobs:
   qualify-re7:
     name: 5. Vérifier le Kanban et les erreurs HTTP sur RE7
     needs: deploy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
@@ -136,7 +136,7 @@ jobs:
       - name: Installer Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version-file: .node-version
           package-manager-cache: false
 
       - name: Installer Playwright et Chromium

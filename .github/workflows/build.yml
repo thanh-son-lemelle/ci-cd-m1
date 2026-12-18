@@ -13,7 +13,7 @@ on:
 jobs:
   image:
     name: ${{ inputs.image == 'api' && 'NestJS et image Docker' || 'Vue, typage et image Docker' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     outputs:
       existing_digest: ${{ steps.existing.outputs.digest }}

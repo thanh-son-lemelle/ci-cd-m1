@@ -45,7 +45,7 @@ jobs:
   publish:
     name: 4. Publier sur GHCR et préparer les manifestes
     needs: [api, web, tests]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
