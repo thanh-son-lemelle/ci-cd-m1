@@ -143,8 +143,10 @@ branche locale.
 
     if ($sha -cmatch '^[0-9a-f]{40}$') { git push origin "${sha}:refs/heads/re7" }
 
-RE7 retrouve la dernière exécution de `dev.yml` sur `main` pour ce SHA et
-compare les manifestes, la preuve DEV et les deux digests GHCR. Avant la
+En RE7, le job `verify` regroupe les trois premières phases sur un même runner.
+Il retrouve la dernière exécution de `dev.yml` sur `main` pour ce SHA,
+télécharge les manifestes et la preuve DEV, puis les compare aux deux digests
+GHCR. Relancer ce job rejoue les trois phases. Avant la
 connexion, [le déploiement partagé](.github/workflows/deploy.yml) vérifie que
 `main` et `re7` pointent toujours sur le SHA choisi. La VM exige que les deux images
 soient actives et saines en DEV avant de les déployer par digest en RE7.
