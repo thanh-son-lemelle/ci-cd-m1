@@ -128,8 +128,8 @@ Les rapports se trouvent dans `playwright-report/` et les traces dans `test-resu
 ### Sans fenêtre, comme en CI
 
 Sur une PR et sur `main`, la CI extrait le build de l’image Web dans l’artefact
-`frontend-dist`. Playwright teste ce build en parallèle dans quatre jobs
-(Chromium, Firefox 1/2, Firefox 2/2 et WebKit). Pour reproduire la suite
+`frontend-dist`. Playwright teste ce build en parallèle dans cinq jobs
+(Chromium, Firefox 1/2 et 2/2, WebKit 1/2 et 2/2). Pour reproduire la suite
 Web localement, lancer `npm run build` et libérer le port 4173.
 Playwright démarre le serveur de prévisualisation.
 
